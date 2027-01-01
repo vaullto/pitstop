@@ -28,6 +28,7 @@ full log: .pitstop/last.log
 - **Edits everywhere in one step.** `pitstop rename <old> <new>` changes a name in every file, builds, tests, and puts everything back if that fails.
 - **Names the edit that broke it.** When a test starts to fail, the lines changed since it last passed are listed below the failure.
 - **Finds memory bugs** with `pitstop check --asan`.
+- **Shows you the work.** [A live map](#see-the-agent-work) of the code opens beside the chat in the ChatGPT app and flies to every edit.
 - **One file, no dependencies** beyond the CMake and compiler you already have.
 
 ## Start
@@ -53,8 +54,27 @@ That writes the instructions for coding agents to `AGENTS.md`, includes them fro
 | `pitstop find <name>` | Only the places where something is defined, declared and used |
 | `pitstop init` | Connects the coding agents of this project |
 | `pitstop uninit` | Undoes that |
+| `pitstop plugin` | Adds the live map to the ChatGPT app on this computer |
+| `pitstop galaxy` | Makes the file that opens the map of this project there |
 
 It exits with 0 when all is well, 1 when the build fails, 2 when a test fails, and 3 when it cannot start.
+
+## See the agent work
+
+![LevelDB as a galaxy: every function is a star, every file a sun, each arm one part of the project](docs/galaxy.jpg)
+
+The map is for you, not for the agent. Every function is a star and every file a sun. The files that most others use are in the golden heart, and each arm is one part of the project. Rings are tests.
+
+While the agent works, a comet flies to the function it edits. When a test breaks, the functions between the edit and that test rise out of the galaxy and line up, step by step. Tap a star to see who uses it and what it uses.
+
+```
+pitstop plugin      # once on this computer: then restart the ChatGPT app and install Pitstop under Plugins
+pitstop galaxy      # once in each project: then open the .galaxy file it makes from the chat
+```
+
+The map needs the desktop app, because the code stays on your computer. It reads the code as text, like the rest of Pitstop, and draws a call only when it can tell which function is meant, so some calls are missing. Nothing runs while no map is open.
+
+The plugin has been tested against the official MCP client and app bridge. Reports from the ChatGPT app itself are welcome.
 
 ## How well it works
 
@@ -80,7 +100,7 @@ Getting to know `imgui.cpp` from [Dear ImGui](https://github.com/ocornut/imgui) 
 
 To check that it never skips a test it should run, we broke Abseil on purpose in 10 places. Sixteen tests had to fail, and Pitstop reported all sixteen. Each answer took 6 to 20 seconds, except for two bugs in code that about 150 tests use, which took 130 seconds.
 
-`tests/selftest.cmake` repeats 91 such cases on a small project: a broken shared library, a changed data file, a test that hangs, a program started by a test, an agent that stops too early, and so on.
+`tests/selftest.cmake` repeats 103 such cases on a small project: a broken shared library, a changed data file, a test that hangs, a program started by a test, an agent that stops too early, and so on.
 
 ## Settings
 

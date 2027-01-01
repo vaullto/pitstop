@@ -8,7 +8,13 @@ if(MSVC)
   add_compile_definitions(_CRT_SECURE_NO_WARNINGS)
   add_compile_options(/utf-8 /W3 /EHsc)
 endif()
+# The page with the map travels inside the program.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/galaxy.html)
+file(READ src/galaxy.html page HEX)
+string(REGEX REPLACE "(..)" "0x\\1," page "${page}")
+file(CONFIGURE OUTPUT galaxy_page.h CONTENT "#pragma once\nconstexpr unsigned char kGalaxyPage[] = {${page}};\n")
 add_executable(pitstop src/main.cpp)
+target_include_directories(pitstop PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 if(MSVC)
   target_sources(pitstop PRIVATE src/pitstop.manifest)        # merged with the one Visual C++ makes
 elseif(WIN32)

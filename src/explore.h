@@ -30,6 +30,7 @@ struct Source {
     string line(int n) const { if (n < 1 || n > (int)starts.size()) return ""; size_t b = starts[n - 1], e = n < (int)starts.size() ? starts[n] - 1 : text.size(); string l = text.substr(b, e - b); if (!l.empty() && l.back() == '\r') l.pop_back(); return l; }
     void split_lines() { starts = {0}; for (size_t i = 0; i < text.size(); i++) if (text[i] == '\n') starts.push_back(i + 1); }
     const Item* around(int l, bool type = false) const { const Item* r = nullptr; for (auto& i : items) if (i.line <= l && i.end >= l && (i.kind == Item::Function || (type && i.kind == Item::Type))) if (!r || i.line >= r->line) r = &i; return r; }
+    void load() { text = read_file(path); code = code_only(text); split_lines(); items = Outline(text).items; }
     string owner(const Item& i) const {     // the class it belongs to
         if (size_t c = i.name.rfind("::"); c != i.name.npos) return last(i.name.substr(0, c));
         const Item* r = nullptr; for (auto& q : items) if (&q != &i && q.kind == Item::Type && q.line <= i.line && q.end >= i.end && (!r || q.line >= r->line)) r = &q;

@@ -165,6 +165,8 @@ inline Hash hash_bytes(string_view d, uint64_t seed = 0) {
 struct Json {
     enum { Null, Bool, Num, Str, Arr, Obj } type = Null;
     string text; vector<Json> items; vector<std::pair<string, Json>> fields;
+    Json() {}       // written out: Clang would otherwise look inside a Json before it is complete
+    Json(const Json&) = default; Json(Json&&) = default; Json& operator=(const Json&) = default; Json& operator=(Json&&) = default; ~Json() {}
     const Json& operator[](string_view k) const { static const Json none; for (auto& f : fields) if (f.first == k) return f.second; return none; }
     string dump() const {
         string s = std::to_string((int)type) + text;

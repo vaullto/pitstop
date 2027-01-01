@@ -1,11 +1,12 @@
 // Pitstop: one command that tells a coding agent whether its C++ edit is good.
 #include "agents.h"
 #include "explore.h"
+#include "galaxy.h"
 #include "report.h"
 #include <atomic>
 #include <iostream>
 
-constexpr const char* VERSION = "0.3.1";
+constexpr const char* VERSION = "0.4.0";
 constexpr int OK = 0, BUILD_FAILED = 1, TESTS_FAILED = 2, NOT_SET_UP = 3;
 
 static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -259,7 +260,7 @@ struct Pitstop {
         if (!found) { printf("pitstop: no CMakeLists.txt here. For another build system run `pitstop init`, then fill in .pitstop.conf\n"); return NOT_SET_UP; }
         if (again) { printf("pitstop: a test of this project started pitstop on the same project, which would never end\n"); return NOT_SET_UP; }
         if (!fs::exists(home / ".gitignore")) write_file(home / ".gitignore", "*\n");
-        Lock lock(home / "lock"); only_old = false; int code = check_now();
+        note_project(root); Lock lock(home / "lock"); only_old = false; tell(home, "{\"check\":\"run\"}"); int code = check_now(); if (code == OK || code == BUILD_FAILED) tell(home, code ? "{\"check\":\"build\"}" : "{\"check\":\"ok\"}");
         write_file(home / "state", std::to_string(code) + "\n" + (only_old ? "old" : "new") + "\n"); return code;
     }
     int check_now() {
@@ -317,6 +318,9 @@ struct Pitstop {
         string why = !changed.empty() && same == 0 ? "\nall tests ran because " + changed + " changed; if tests do not read it, set `data` in .pitstop.conf" : "";
         string rest = same ? ", " + std::to_string(same) + " unchanged" : "";
         if (bad.empty()) { if (!asan) remember(before, bad); printf("pitstop: ok, %s passed%s (build %s, tests %s)%s\n", plural(todo.size(), "test").c_str(), rest.c_str(), secs(t1 - t0).c_str(), secs(now() - t1).c_str(), why.c_str()); return OK; }
+        auto facts = [](const string& out) {      // the lines that name a test or a place in the code
+            string o; size_t n = 0; for (auto& l : split(out, '\n')) { bool keep = has(l, "[  FAILED  ]"); for (size_t i = 1; !keep && n < 300 && i + 1 < l.size(); i++) keep = (l[i] == ':' || l[i] == '(') && isdigit((unsigned char)l[i + 1]) && isalpha((unsigned char)l[i - 1]); if (keep && n++ < 2000) o += clip(l, 300) + "\n"; } return o; };
+        string told; for (auto* t : bad) told += (told.empty() ? "" : ",") + ("{\"test\":" + escape(t->name) + ",\"old\":" + (old[t->name] == "new" ? "0" : "1") + ",\"out\":" + escape(facts(text[t->index])) + "}"); tell(home, "{\"check\":\"bad\",\"tests\":[" + told + "]}");
         printf("pitstop: %s FAILED, %zu passed%s (build %s, tests %s)\n", plural(bad.size(), "test").c_str(), todo.size() - bad.size(), rest.c_str(), secs(t1 - t0).c_str(), secs(now() - t1).c_str());
         if (only_old) printf("nothing new broke: %s failed before your edits too\n", n_old == 1 ? "this test" : "all of these tests"); else if (n_old) printf("%s of these failed before your edits too, listed last\n", std::to_string(n_old).c_str());
         size_t most = full ? 1000 : 3;
@@ -405,7 +409,7 @@ struct Pitstop {
         vector<Source> v; walk(root, [&](const fs::path& p) { if (is_cpp(p)) { v.emplace_back(); v.back().path = p; v.back().rel = rep.rel(p.string()); } });
         std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.rel < b.rel; });
         std::atomic<size_t> next{0}; vector<std::thread> t; size_t n = std::min<size_t>(8, std::max(1u, std::thread::hardware_concurrency()));
-        for (size_t k = 0; k < n; k++) t.emplace_back([&] { for (size_t i; (i = next++) < v.size();) { auto& f = v[i]; f.text = read_file(f.path); f.code = code_only(f.text); f.split_lines(); f.items = Outline(f.text).items; } });
+        for (size_t k = 0; k < n; k++) t.emplace_back([&] { for (size_t i; (i = next++) < v.size();) { v[i].load(); } });
         for (auto& x : t) x.join();
         return v;
     }
@@ -534,7 +538,7 @@ struct Pitstop {
         if (ev == "posttooluse" || ev == "aftertool") {
             string f = j["tool_input"]["file_path"].text; if (!f.empty() && !is_source(f)) return OK;
             if (!fs::exists(home / ".gitignore", ec)) write_file(home / ".gitignore", "*\n");
-            write_file(mark, ""); return OK;
+            note_project(root); write_file(mark, ""); return OK;
         }
         // The agent wants to finish. Hold it once, and only for code that it changed itself.
         if (!fs::exists(mark, ec)) return OK;
@@ -588,6 +592,8 @@ struct Pitstop {
     }
 };
 
+#include "serve.h"
+
 int main(int argc, char** argv) {
     Pitstop t; string cmd = "check", what, to, self = argv[0]; bool named = false;
     if (self.find_first_of("/\\") != self.npos) self = fs::absolute(self).string();
@@ -595,7 +601,7 @@ int main(int argc, char** argv) {
         string a = argv[i];
         if (a == "--asan") t.asan = true; else if (a == "--all") t.all = true; else if (a == "--full") t.full = true;
         else if (a == "--version") { printf("pitstop %s\n", VERSION); return OK; }
-        else if (!named && std::set<string>{"check", "init", "uninit", "map", "find", "show", "rename", "hook"}.count(a)) { cmd = a; named = true; }
+        else if (!named && std::set<string>{"check", "init", "uninit", "map", "find", "show", "rename", "hook", "galaxy", "serve", "plugin"}.count(a)) { cmd = a; named = true; }
         else if ((cmd == "map" || cmd == "find" || cmd == "show" || cmd == "rename") && what.empty() && a[0] != '-') what = a;
         else if (cmd == "rename" && to.empty() && a[0] != '-') to = a;
         else if (cmd == "show" && a[0] != '-') what += " " + a;
@@ -605,13 +611,22 @@ int main(int argc, char** argv) {
                 "  pitstop check --all     run every test again\n  pitstop check --full    print every error\n"
                 "  pitstop map             a short tour of the project\n  pitstop map <file>      what is in a file, with line numbers\n  pitstop find <name>     where something is defined and used\n"
                 "  pitstop show <name>     a function with its callers and what it uses; also finds text, such as an error message\n  pitstop rename <a> <b>  change a name everywhere, check, and undo it if that breaks something\n"
-                "  pitstop init            connect the coding agents of this project\n  pitstop uninit          undo that\n", VERSION);
+                "  pitstop init            connect the coding agents of this project\n  pitstop uninit          undo that\n"
+                "  pitstop plugin          add the live map to the ChatGPT app on this computer\n  pitstop galaxy          make the file that opens the map of this project there\n", VERSION);
             return a == "--help" || a == "-h" ? OK : NOT_SET_UP;
         }
     }
     if (cmd == "map") { t.locate(); printf("%s", (what.empty() ? t.map() : t.map_file(what)).c_str()); return OK; }
     if (cmd == "find") { t.locate(); printf("%s", t.find(what).c_str()); return OK; }
-    if (cmd == "show") { t.locate(); printf("%s", t.show(what).c_str()); return OK; }
+    if (cmd == "show") { t.locate(); tell(t.home, "{\"look\":" + escape(what) + "}"); printf("%s", t.show(what).c_str()); return OK; }
+    if (cmd == "serve") return Serve().run();
+    if (cmd == "plugin") return add_plugin(self.find_first_of("/\\") == self.npos ? fs::path(find_program(self)) : fs::path(self));
+    if (cmd == "galaxy") {      // the file that ChatGPT opens beside the chat; the map itself is always read fresh
+        t.locate(); Galaxy g(t.sources()); note_project(t.root); string name = t.root.filename().string();
+        if (t.full) { printf("{\"v\":1,\"name\":%s,%s}\n", escape(name).c_str(), g.json().c_str()); return OK; }
+        write_file(t.root / (name + ".galaxy"), "{\"pitstop\":\"galaxy\"}\n");
+        printf("pitstop: %s in %s on the map\nopen %s in ChatGPT to see it, after `pitstop plugin`\n", plural(g.fns.size(), "function").c_str(), plural(g.files.size(), "file").c_str(), (name + ".galaxy").c_str()); return OK;
+    }
     if (cmd == "rename") { if (!t.locate()) return t.check(); return t.rename(what, to); }
     return cmd == "init" ? t.init() : cmd == "uninit" ? t.uninit() : cmd == "hook" ? t.hook(self) : t.check();
 }
