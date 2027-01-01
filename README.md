@@ -76,7 +76,7 @@ Getting to know `imgui.cpp` from [Dear ImGui](https://github.com/ocornut/imgui) 
 
 To check that it never skips a test it should run, we broke Abseil on purpose in 10 places. Sixteen tests had to fail, and Pitstop reported all sixteen. Each answer took 6 to 20 seconds, except for two bugs in code that about 150 tests use, which took 130 seconds.
 
-`tests/selftest.cmake` repeats 65 such cases on a small project: a broken shared library, a changed data file, a test that hangs, a program started by a test, an agent that stops too early, and so on.
+`tests/selftest.cmake` repeats 74 such cases on a small project: a broken shared library, a changed data file, a test that hangs, a program started by a test, an agent that stops too early, and so on.
 
 ## Settings
 
@@ -84,10 +84,11 @@ None are needed for a CMake project that uses CTest. To change something, put a 
 
 ```
 cmake = -DMY_OPTION=ON        # passed to CMake; repeat for more
-data = tests/data             # the files that tests read; `none` if they read none
+data = tests/data             # the files that tests read, also outside the project (../shared); `none` if they read none
 always = network_*            # tests that run every time
 optimize = 2                  # when the tests themselves are slow (default 0: fastest to build)
 timeout = 120                 # seconds before a stuck test counts as failed
+jobs = 4                      # how many things to do at once (default: one per processor thread)
 ```
 
 For Visual Studio solutions and other build systems, `pitstop init` writes a `.pitstop.conf` with the build command and the names of the test programs:
@@ -116,8 +117,8 @@ Visual Studio or its Build Tools with "Desktop development with C++" is enough. 
 ## Limits
 
 - It runs tests; it does not write them. Without tests it only tells you that the code compiles.
-- By default, a change to any file that is not code runs every test, since a test might read it. Set `data` to narrow that.
-- A test that depends on the network, the clock or an environment variable can change its result while the program stays the same. List such tests under `always`.
+- By default, a change to any file that is not code runs every test, since a test might read it. That covers the project and the folders beside it that its code comes from. Set `data` to narrow it, or to name data kept anywhere else.
+- A test that depends on the network, a running server or game, the clock or an environment variable can change its result while the program stays the same. List such tests under `always`.
 - Editing a function that every test uses runs every test.
 - The first build is a full one, in a separate folder.
 

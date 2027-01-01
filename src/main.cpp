@@ -4,7 +4,7 @@
 #include "report.h"
 #include <iostream>
 
-constexpr const char* VERSION = "0.2.3";
+constexpr const char* VERSION = "0.2.4";
 constexpr int OK = 0, BUILD_FAILED = 1, TESTS_FAILED = 2, NOT_SET_UP = 3;
 
 static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -176,14 +176,32 @@ struct Pitstop {
     struct Test { int index; string name; Hash key; bool cacheable = true; };
 
     // The project's data files. A test may read any of them, so a changed one runs every test.
+    // That includes the folders outside the project that its code comes from, such as ../shared.
+    std::set<fs::path> outside(const vector<string>& want) {
+        std::set<fs::path> dirs; std::error_code ec; string r = slashes(root.string()) + "/";
+        auto add = [&](const fs::path& f) { fs::path d = fs::is_directory(f, ec) ? f : f.parent_path(); if (fs::is_directory(d, ec) && !(slashes(d.string()) + "/").starts_with(r)) dirs.insert(d); };
+        for (auto& w : want) if (w.starts_with("..") || fs::path(w).is_absolute()) { fs::path p = (root / w.substr(0, w.find('*'))).lexically_normal(); if (!p.has_filename()) p = p.parent_path(); add(p); }
+        if (!want.empty()) return dirs;
+        Json db = Json::parse(read_file(build / "compile_commands.json")); for (auto& c : db.items) add(fs::path(c["file"].text).lexically_normal());
+        if (mode == "custom") walk(root, [&](const fs::path& p) {
+            if (lower(p.extension().string()) != ".vcxproj") return;
+            string t = read_file(p); for (size_t i = t.find("Include=\""); i != t.npos; i = t.find("Include=\"", i + 9)) { string f = slashes(t.substr(i + 9, t.find('"', i + 9) - i - 9)); if (f.starts_with("..")) add((p.parent_path() / f).lexically_normal()); }
+        });
+        return dirs;
+    }
     string data_id(Files& files, string& changed) {
         vector<string> want = cfg.all("data"); if (want.size() == 1 && want[0] == "none") return "";
-        std::map<string, string> now_, old;
-        walk(root, [&](const fs::path& p) {
-            string r = rep.rel(p.string()); if (want.empty() ? is_code(p) : std::none_of(want.begin(), want.end(), [&](auto& g) { return glob(g, r) || r.starts_with(g + "/"); })) return;
+        std::map<string, string> now_, old; auto dirs = outside(want);
+        auto each = [&](const fs::path& p) {
+            string r = rep.rel(p.string()); if (want.empty() ? is_code(p) : std::none_of(want.begin(), want.end(), [&](auto g) { if (g.starts_with("..")) g = slashes((root / g).lexically_normal().string()); return glob(g, r) || r.starts_with(g + "/"); })) return;
             std::error_code ec; if (!kWindows && p.extension().empty() && (fs::status(p, ec).permissions() & fs::perms::owner_exec) != fs::perms::none) return;   // a built program
             now_[r] = files.get(p).hash.str();
-        });
+        };
+        walk(root, each); std::error_code ec;
+        for (auto& d : dirs) {
+            if (!(slashes(root.string()) + "/").starts_with(slashes(d.string()) + "/")) walk(d, each);
+            else for (auto& f : fs::directory_iterator(d, ec)) if (f.is_regular_file(ec)) each(f.path());     // a folder around the project: only its own files
+        }
         for (auto& l : split(read_file(build / "data"), '\n')) if (size_t t = l.find('\t'); t != l.npos) old[l.substr(0, t)] = l.substr(t + 1);
         string s; for (auto& [k, v] : now_) { s += k + "\t" + v + "\n"; if (!old.empty() && old[k] != v && changed.empty()) changed = k; }
         for (auto& [k, v] : old) if (!now_.count(k) && changed.empty()) changed = k;
@@ -220,12 +238,6 @@ struct Pitstop {
         return v;
     }
 
-    // The sources as they are now: path, size and time of each one.
-    string stamp() {
-        vector<string> v; std::error_code ec; static const std::set<string> more = {".cs", ".cu", ".m", ".mm", ".def", ".in", ".proto"};
-        walk(root, [&](const fs::path& p) { string e = lower(p.extension().string()); if (!is_source(p) && !more.count(e)) return; v.push_back(p.string() + std::to_string(fs::file_size(p, ec)) + "." + std::to_string(fs::last_write_time(p, ec).time_since_epoch().count())); });
-        std::sort(v.begin(), v.end()); string s; for (auto& x : v) s += x + "\n"; return hash_bytes(s).str();
-    }
     // The commit, when no code differs from it.
     string clean_commit() {
         auto r = run("git -C " + quote(root.string()) + " status --porcelain"); if (r.code) return "";
@@ -239,11 +251,11 @@ struct Pitstop {
         if (!found) { printf("pitstop: no CMakeLists.txt here. For another build system run `pitstop init`, then fill in .pitstop.conf\n"); return NOT_SET_UP; }
         if (again) { printf("pitstop: a test of this project started pitstop on the same project, which would never end\n"); return NOT_SET_UP; }
         if (!fs::exists(home / ".gitignore")) write_file(home / ".gitignore", "*\n");
-        Lock lock(home / "lock"); string before = stamp(); only_old = false; int code = check_now();
-        write_file(home / "state", before + "\n" + std::to_string(code) + "\n" + (only_old ? "old" : "new") + "\n"); return code;
+        Lock lock(home / "lock"); only_old = false; int code = check_now();
+        write_file(home / "state", std::to_string(code) + "\n" + (only_old ? "old" : "new") + "\n"); return code;
     }
     int check_now() {
-        double t0 = now(); string jobs = std::to_string(std::max(1u, std::thread::hardware_concurrency())), c; Result r;
+        double t0 = now(); string jobs = cfg.get("jobs", std::to_string(std::max(1u, std::thread::hardware_concurrency()))), c; Result r;
         if (mode == "cmake") {
             if (int e = configure()) return e;
             bool m = multi(); if (m) c = " -C Debug";
@@ -401,15 +413,14 @@ struct Pitstop {
             return OK;
         };
         auto s = split(read_file(home / "state"), '\n');
-        if (s.size() < 3) return answer("You changed C++ code and nothing has checked it yet. Run pitstop, and finish when it prints ok.");   // the first build can be long, so it is not done here
-        if (s[0] == stamp() && s[1] == "0") return OK;
+        if (s.size() < 2) return answer("You changed C++ code and nothing has checked it yet. Run pitstop, and finish when it prints ok.");   // the first build can be long, so it is not done here
 #ifdef _WIN32
         _putenv_s("PITSTOP_RUNNING", "");
 #else
         unsetenv("PITSTOP_RUNNING");
 #endif
         auto r = run(quote(self), root); s = split(read_file(home / "state"), '\n');
-        if (r.code == OK || r.code == NOT_SET_UP || (s.size() > 2 && s[2] == "old")) return OK;
+        if (r.code == OK || r.code == NOT_SET_UP || (s.size() > 1 && s[1] == "old")) return OK;
         return answer("The code is not finished yet. This is what pitstop says now:\n\n" + r.out + "\nFix it and run pitstop again. If you cannot fix it, tell the user plainly what still fails.");
     }
     int uninit() {
