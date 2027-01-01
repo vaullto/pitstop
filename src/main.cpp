@@ -5,7 +5,7 @@
 #include <atomic>
 #include <iostream>
 
-constexpr const char* VERSION = "0.3.0";
+constexpr const char* VERSION = "0.3.1";
 constexpr int OK = 0, BUILD_FAILED = 1, TESTS_FAILED = 2, NOT_SET_UP = 3;
 
 static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -247,6 +247,12 @@ struct Pitstop {
         r = run("git -C " + quote(root.string()) + " rev-parse --short HEAD"); return r.code ? "" : trim(r.out);
     }
 
+    void remember_commit(const vector<const Test*>& bad) {
+        auto r = run("git -C " + quote(root.string()) + " rev-parse --short HEAD"); string s = (r.code ? "" : trim(r.out)) + "\n";
+        for (auto* t : bad) s += t->name + "\n";
+        write_file(build / "last", s);
+    }
+
     int check() {
         bool found = locate(); visual_studio(); cmake = find_program("cmake"); ctest = find_program("ctest");
         if (cmake.empty() || ctest.empty()) { printf("pitstop: CMake is not installed or not on PATH (https://cmake.org/download)\n"); return NOT_SET_UP; }
@@ -279,7 +285,7 @@ struct Pitstop {
         vector<const Test*> todo; for (auto& t : tests) if (all || !t.cacheable || !passed.count(t.key.str())) todo.push_back(&t);
         size_t same = tests.size() - todo.size();
         if (tests.empty()) { printf("pitstop: build ok (%s), but this project has no tests, so nothing was checked beyond compiling. Add a test for what you changed and it will run from now on\n", secs(t1 - t0).c_str()); return OK; }
-        if (todo.empty()) { if (!asan) remember(before, {}); printf("pitstop: ok, %s unchanged since they passed (%s)\n", plural(same, "test").c_str(), secs(now() - t0).c_str()); return OK; }
+        if (todo.empty()) { remember_commit({}); write_file(build / "failing", ""); if (!asan) remember(before, {}); printf("pitstop: ok, %s unchanged since they passed (%s)\n", plural(same, "test").c_str(), secs(now() - t0).c_str()); return OK; }
 
         string pick = std::to_string(todo[0]->index) + "," + std::to_string(todo[0]->index) + ",1"; for (auto* t : todo) pick += "," + std::to_string(t->index);
         write_file(build / "pick", pick + ",");   // CTest drops the last number without it
@@ -301,9 +307,12 @@ struct Pitstop {
         if (!add.empty()) std::ofstream(build / "passed", std::ios::app | std::ios::binary) << add;
         // Failures that were there before: seen while no code differed from a commit.
         std::map<string, string> old; for (auto& l : split(read_file(build / "failing"), '\n')) if (size_t t = l.rfind('\t'); t != l.npos) old[l.substr(0, t)] = l.substr(t + 1);
+        // Git does not see everything, such as code beside the project or in an ignored folder. So a test that
+        // passed at this very commit and fails now was broken by something since, however clean Git says it is.
         string keep, commit; size_t n_old = 0; if (!bad.empty()) commit = clean_commit();
-        for (auto* t : bad) { string& o = old[t->name]; if (o.empty()) o = commit.empty() ? "new" : commit; n_old += o != "new"; keep += t->name + "\t" + o + "\n"; }
-        write_file(build / "failing", keep); only_old = !bad.empty() && n_old == bad.size();
+        auto last = split(read_file(build / "last"), '\n'); bool here = !commit.empty() && !last.empty() && last[0] == commit; std::set<string> failed(last.begin(), last.end());
+        for (auto* t : bad) { string& o = old[t->name]; if (o.empty()) o = commit.empty() || (here && !failed.count(t->name)) ? "new" : commit; n_old += o != "new"; keep += t->name + "\t" + o + "\n"; }
+        remember_commit(bad); write_file(build / "failing", keep); only_old = !bad.empty() && n_old == bad.size();
         std::stable_sort(bad.begin(), bad.end(), [&](auto* a, auto* b) { return (old[a->name] == "new") > (old[b->name] == "new"); });
         string why = !changed.empty() && same == 0 ? "\nall tests ran because " + changed + " changed; if tests do not read it, set `data` in .pitstop.conf" : "";
         string rest = same ? ", " + std::to_string(same) + " unchanged" : "";

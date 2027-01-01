@@ -80,7 +80,7 @@ Getting to know `imgui.cpp` from [Dear ImGui](https://github.com/ocornut/imgui) 
 
 To check that it never skips a test it should run, we broke Abseil on purpose in 10 places. Sixteen tests had to fail, and Pitstop reported all sixteen. Each answer took 6 to 20 seconds, except for two bugs in code that about 150 tests use, which took 130 seconds.
 
-`tests/selftest.cmake` repeats 87 such cases on a small project: a broken shared library, a changed data file, a test that hangs, a program started by a test, an agent that stops too early, and so on.
+`tests/selftest.cmake` repeats 91 such cases on a small project: a broken shared library, a changed data file, a test that hangs, a program started by a test, an agent that stops too early, and so on.
 
 ## Settings
 
