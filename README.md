@@ -30,7 +30,7 @@ full log: .pitstop/last.log
 
 ## Start
 
-Download the program for Windows or Linux from [Releases](https://github.com/vaullto/pitstop/releases/latest), name it `pitstop`, put it on your PATH, and in your project run:
+[Build it](#build-it-yourself), which takes a few seconds, put it on your PATH, and in your project run:
 
 ```
 pitstop init
