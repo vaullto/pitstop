@@ -1,7 +1,8 @@
 name: CI
 on:
+  workflow_dispatch:      # started by hand from the Actions page
   push:
-  pull_request:
+    tags: ['v*']
 permissions:
   contents: read
 jobs:
