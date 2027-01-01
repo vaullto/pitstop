@@ -1,0 +1,136 @@
+# Pitstop
+
+**One command that tells a coding agent whether its C++ edit is good.**
+
+[العربية](README.ar.md)
+
+An agent works in a loop: edit, build, test, read the result. In a large C++ project that loop is slow, because every test runs again, and expensive, because the agent reads thousands of lines to find the two that matter. Pitstop shortens both.
+
+```
+$ pitstop
+pitstop: ok, 1 test passed, 4 unchanged (build 0.3s, tests 0.0s)
+```
+
+```
+$ pitstop
+pitstop: BUILD FAILED, 1 error (0.8s)
+src/price.cpp:3: error: no match for 'operator-' (operand types are 'Money' and 'double')
+    > return total - discount * 0.5;
+full log: .pitstop/last.log
+```
+
+- **Runs only the tests your edit reached.** It compares each finished test program with the one that last passed. A comment, or a function the test never calls, leaves the program the same, so the test is skipped.
+- **Prints only what matters.** Each error once, with the line of code. An error deep in a library header is traced back to your own line.
+- **Needs no changes to your code.** A CMake project is built in a folder of its own, `.pitstop`, which ignores itself in Git.
+- **Does not let the agent stop early.** In Claude Code, Codex, Gemini CLI and Cursor, an agent that changed C++ code and wants to finish is sent back once if the code does not build or a test it broke still fails.
+- **Knows what was already broken.** A test that failed before the edits is marked, so the agent does not chase it or take the blame for it.
+- **Saves reading.** `pitstop map <file>` lists what is in a file with line numbers, and `pitstop find <name>` shows where something is defined and used. The agent then opens only those lines.
+- **Finds memory bugs** with `pitstop check --asan`.
+- **One file, no dependencies** beyond the CMake and compiler you already have.
+
+## Start
+
+Download the program for Windows or Linux from [Releases](https://github.com/vaullto/pitstop/releases/latest), name it `pitstop`, put it on your PATH, and in your project run:
+
+```
+pitstop init
+```
+
+That writes the instructions for coding agents to `AGENTS.md`, includes them from `CLAUDE.md`, and adds the hooks to the settings of the agents it finds in the project (to Claude Code's when it finds none). From then on the agent runs `pitstop` after each edit. `pitstop uninit` takes all of it out again.
+
+| Command | What it does |
+|---|---|
+| `pitstop` | Builds, then runs the tests the edit reached |
+| `pitstop check --asan` | The same, looking for memory bugs |
+| `pitstop check --all` | Runs every test again |
+| `pitstop check --full` | Prints every error, not just the first 8 |
+| `pitstop map` | A short tour of the project: where the code is, what it builds, which files are big |
+| `pitstop map <file>` | The classes and functions in a file, with line numbers |
+| `pitstop find <name>` | Where something is defined, declared and used |
+| `pitstop init` | Connects the coding agents of this project |
+| `pitstop uninit` | Undoes that |
+
+It exits with 0 when all is well, 1 when the build fails, 2 when a test fails, and 3 when it cannot start.
+
+## How well it works
+
+Measured on [Abseil](https://github.com/abseil/abseil-cpp) (307,000 lines, 359 tests) without changing it, on a two-core Linux machine.
+
+| | Without Pitstop | With Pitstop |
+|---|---|---|
+| Nothing changed | 80 s | 0.1 s |
+| What the agent reads when a test fails (median of 10 bugs) | 25,000 characters | 1,600 characters |
+
+The same project on a Windows laptop (Ryzen 5 240, 6 cores, Visual C++ 14.52), where one of its tests fails with this compiler on its own:
+
+| | Time |
+|---|---|
+| First build and all 359 tests | 6 min 7 s |
+| Nothing changed | 1.2 s |
+| After an edit that one test sees | 17 s |
+| After an edit that breaks three tests | 19 s |
+| After a typo | 2 s |
+| For comparison, every test with plain CTest, without building | 111 s |
+
+Getting to know `imgui.cpp` from [Dear ImGui](https://github.com/ocornut/imgui) takes 1,006,000 characters as a whole file and 23,000 as `pitstop map imgui.cpp`. Pitstop reads C++ without a compiler, so that list is nearly complete rather than exact: compared with Universal Ctags it has 98.6% of the classes and functions in Dear ImGui and 97.6% of those in Abseil. Most of the rest are small types declared inside functions.
+
+To check that it never skips a test it should run, we broke Abseil on purpose in 10 places. Sixteen tests had to fail, and Pitstop reported all sixteen. Each answer took 6 to 20 seconds, except for two bugs in code that about 150 tests use, which took 130 seconds.
+
+`tests/selftest.cmake` repeats 65 such cases on a small project: a broken shared library, a changed data file, a test that hangs, a program started by a test, an agent that stops too early, and so on.
+
+## Settings
+
+None are needed for a CMake project that uses CTest. To change something, put a `.pitstop.conf` in the project folder:
+
+```
+cmake = -DMY_OPTION=ON        # passed to CMake; repeat for more
+data = tests/data             # the files that tests read; `none` if they read none
+always = network_*            # tests that run every time
+optimize = 2                  # when the tests themselves are slow (default 0: fastest to build)
+timeout = 120                 # seconds before a stuck test counts as failed
+```
+
+For Visual Studio solutions and other build systems, `pitstop init` writes a `.pitstop.conf` with the build command and the names of the test programs:
+
+```
+build = msbuild App.sln /m /v:m /nologo /p:Configuration=Debug /p:Platform=x64
+tests = *Debug/*Test*.exe
+```
+
+That command builds where it always does, so a solution's Debug output goes to its usual Debug folder. Release builds are not touched.
+
+## What the hooks do
+
+They only run `pitstop hook`, which does three things.
+
+- After an edit to a C++ file it notes that this agent changed code. Nothing is built.
+- When the agent wants to finish, and it changed code that has not passed yet, it runs `pitstop`. If that fails, the agent gets the result and continues. This happens once per turn, so an agent that is stuck can still stop and tell you.
+- In Claude Code and Gemini CLI, a plain `cmake --build ... && ctest ...` becomes `pitstop`. A build alone, a release build, and anything with more to it run as they were written.
+
+An agent that only answered a question, or a test that failed before the edits, never triggers it. Settings files with comments in them are left alone.
+
+## On Windows
+
+Visual Studio or its Build Tools with "Desktop development with C++" is enough. Pitstop finds the compiler, CMake and Ninja by itself, so no special command prompt is needed. CMake projects are built with Ninja, because MSBuild needed 40 seconds on the project above just to see that nothing had changed. If a project only works with Visual Studio's own generator, Pitstop falls back to it.
+
+## Limits
+
+- It runs tests; it does not write them. Without tests it only tells you that the code compiles.
+- By default, a change to any file that is not code runs every test, since a test might read it. Set `data` to narrow that.
+- A test that depends on the network, the clock or an environment variable can change its result while the program stays the same. List such tests under `always`.
+- Editing a function that every test uses runs every test.
+- The first build is a full one, in a separate folder.
+
+## C# projects
+
+Use [Fuse](https://github.com/Litenova-Solutions/Fuse), which does this and more for C# and web code. Holding an agent that stops too early is an idea we took from it.
+
+## Build it yourself
+
+```
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+ctest --test-dir build -C Release
+```
+
+MIT licensed.
