@@ -24,7 +24,9 @@ full log: .pitstop/last.log
 - **Needs no changes to your code.** A CMake project is built in a folder of its own, `.pitstop`, which ignores itself in Git.
 - **Does not let the agent stop early.** In Claude Code, Codex, Gemini CLI and Cursor, an agent that changed C++ code and wants to finish is sent back once if the code does not build or a test it broke still fails.
 - **Knows what was already broken.** A test that failed before the edits is marked, so the agent does not chase it or take the blame for it.
-- **Saves reading.** `pitstop map <file>` lists what is in a file with line numbers, and `pitstop find <name>` shows where something is defined and used. The agent then opens only those lines.
+- **Finds the code at once.** `pitstop show <name>` prints a function together with its callers and the functions it uses. It also takes text from the screen or a log: `pitstop show "Could not save"` leads to the function that says it.
+- **Edits everywhere in one step.** `pitstop rename <old> <new>` changes a name in every file, builds, tests, and puts everything back if that fails.
+- **Names the edit that broke it.** When a test starts to fail, the lines changed since it last passed are listed below the failure.
 - **Finds memory bugs** with `pitstop check --asan`.
 - **One file, no dependencies** beyond the CMake and compiler you already have.
 
@@ -46,7 +48,9 @@ That writes the instructions for coding agents to `AGENTS.md`, includes them fro
 | `pitstop check --full` | Prints every error, not just the first 8 |
 | `pitstop map` | A short tour of the project: where the code is, what it builds, which files are big |
 | `pitstop map <file>` | The classes and functions in a file, with line numbers |
-| `pitstop find <name>` | Where something is defined, declared and used |
+| `pitstop show <name or text>` | A function with its callers and what it uses, or the code that contains a text |
+| `pitstop rename <old> <new>` | Changes a name everywhere, checks, and undoes it if that fails |
+| `pitstop find <name>` | Only the places where something is defined, declared and used |
 | `pitstop init` | Connects the coding agents of this project |
 | `pitstop uninit` | Undoes that |
 
@@ -76,7 +80,7 @@ Getting to know `imgui.cpp` from [Dear ImGui](https://github.com/ocornut/imgui) 
 
 To check that it never skips a test it should run, we broke Abseil on purpose in 10 places. Sixteen tests had to fail, and Pitstop reported all sixteen. Each answer took 6 to 20 seconds, except for two bugs in code that about 150 tests use, which took 130 seconds.
 
-`tests/selftest.cmake` repeats 74 such cases on a small project: a broken shared library, a changed data file, a test that hangs, a program started by a test, an agent that stops too early, and so on.
+`tests/selftest.cmake` repeats 87 such cases on a small project: a broken shared library, a changed data file, a test that hangs, a program started by a test, an agent that stops too early, and so on.
 
 ## Settings
 
@@ -116,6 +120,7 @@ Visual Studio or its Build Tools with "Desktop development with C++" is enough. 
 
 ## Limits
 
+- `show` and `rename` read the text of the code, they do not compile it. `rename` refuses when the new name is in use or when two things share the old one, and the build and the tests are its proof. It does not change strings and comments, but says where the name is still mentioned. If a class of a library calls your function by its name, mark it `override`, so that the compiler notices a rename.
 - It runs tests; it does not write them. Without tests it only tells you that the code compiles.
 - By default, a change to any file that is not code runs every test, since a test might read it. That covers the project and the folders beside it that its code comes from. Set `data` to narrow it, or to name data kept anywhere else.
 - A test that depends on the network, a running server or game, the clock or an environment variable can change its result while the program stays the same. List such tests under `always`.

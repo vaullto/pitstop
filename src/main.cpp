@@ -1,10 +1,11 @@
 // Pitstop: one command that tells a coding agent whether its C++ edit is good.
 #include "agents.h"
-#include "outline.h"
+#include "explore.h"
 #include "report.h"
+#include <atomic>
 #include <iostream>
 
-constexpr const char* VERSION = "0.2.4";
+constexpr const char* VERSION = "0.3.0";
 constexpr int OK = 0, BUILD_FAILED = 1, TESTS_FAILED = 2, NOT_SET_UP = 3;
 
 static double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -83,6 +84,7 @@ struct Pitstop {
     fs::path root, home, build; Config cfg; Reporter rep; bool asan = false, all = false, full = false, again = false, only_old = false; string cmake, ctest, mode;
 
     bool locate() {
+        if (!home.empty()) return true;      // rename looks for the project before the check does
         std::error_code ec; fs::path p = fs::current_path(), cm;
         for (fs::path d = p;; d = d.parent_path()) {
             if (fs::exists(d / ".pitstop.conf", ec)) { root = d; break; }
@@ -255,6 +257,7 @@ struct Pitstop {
         write_file(home / "state", std::to_string(code) + "\n" + (only_old ? "old" : "new") + "\n"); return code;
     }
     int check_now() {
+        std::map<string, string> before; if (!asan) before = stamps();
         double t0 = now(); string jobs = cfg.get("jobs", std::to_string(std::max(1u, std::thread::hardware_concurrency()))), c; Result r;
         if (mode == "cmake") {
             if (int e = configure()) return e;
@@ -276,7 +279,7 @@ struct Pitstop {
         vector<const Test*> todo; for (auto& t : tests) if (all || !t.cacheable || !passed.count(t.key.str())) todo.push_back(&t);
         size_t same = tests.size() - todo.size();
         if (tests.empty()) { printf("pitstop: build ok (%s), but this project has no tests, so nothing was checked beyond compiling. Add a test for what you changed and it will run from now on\n", secs(t1 - t0).c_str()); return OK; }
-        if (todo.empty()) { printf("pitstop: ok, %s unchanged since they passed (%s)\n", plural(same, "test").c_str(), secs(now() - t0).c_str()); return OK; }
+        if (todo.empty()) { if (!asan) remember(before, {}); printf("pitstop: ok, %s unchanged since they passed (%s)\n", plural(same, "test").c_str(), secs(now() - t0).c_str()); return OK; }
 
         string pick = std::to_string(todo[0]->index) + "," + std::to_string(todo[0]->index) + ",1"; for (auto* t : todo) pick += "," + std::to_string(t->index);
         write_file(build / "pick", pick + ",");   // CTest drops the last number without it
@@ -304,7 +307,7 @@ struct Pitstop {
         std::stable_sort(bad.begin(), bad.end(), [&](auto* a, auto* b) { return (old[a->name] == "new") > (old[b->name] == "new"); });
         string why = !changed.empty() && same == 0 ? "\nall tests ran because " + changed + " changed; if tests do not read it, set `data` in .pitstop.conf" : "";
         string rest = same ? ", " + std::to_string(same) + " unchanged" : "";
-        if (bad.empty()) { printf("pitstop: ok, %s passed%s (build %s, tests %s)%s\n", plural(todo.size(), "test").c_str(), rest.c_str(), secs(t1 - t0).c_str(), secs(now() - t1).c_str(), why.c_str()); return OK; }
+        if (bad.empty()) { if (!asan) remember(before, bad); printf("pitstop: ok, %s passed%s (build %s, tests %s)%s\n", plural(todo.size(), "test").c_str(), rest.c_str(), secs(t1 - t0).c_str(), secs(now() - t1).c_str(), why.c_str()); return OK; }
         printf("pitstop: %s FAILED, %zu passed%s (build %s, tests %s)\n", plural(bad.size(), "test").c_str(), todo.size() - bad.size(), rest.c_str(), secs(t1 - t0).c_str(), secs(now() - t1).c_str());
         if (only_old) printf("nothing new broke: %s failed before your edits too\n", n_old == 1 ? "this test" : "all of these tests"); else if (n_old) printf("%s of these failed before your edits too, listed last\n", std::to_string(n_old).c_str());
         size_t most = full ? 1000 : 3;
@@ -312,6 +315,11 @@ struct Pitstop {
             string s = state.count(bad[i]->index) ? state[bad[i]->index] : "did not run";
             if (i < most) printf("\n%s: %s%s\n%s", bad[i]->name.c_str(), s.c_str(), old[bad[i]->name] == "new" ? "" : (", as it already did at commit " + old[bad[i]->name]).c_str(), rep.failure(text[bad[i]->index]).c_str());
             else if (i < most + 20) printf("%s%s", i == most ? "\nalso failed: " : ", ", bad[i]->name.c_str());
+        }
+        if (!asan) {    // a failure that the last good state did not have comes from something changed since
+            std::set<string> was; for (auto& l : split(read_file(home / "good" / "failing"), '\n')) was.insert(l);
+            bool worse = fs::exists(home / "good" / "files") && std::any_of(bad.begin(), bad.end(), [&](auto* t) { return !was.count(t->name); });
+            if (!worse) remember(before, bad); else if (string d = since_good(); !d.empty()) printf("\nchanged since %s last passed:\n%s", bad.size() == 1 ? "this test" : "these tests", d.c_str());
         }
         printf("\nfull log: .pitstop/last.log\n"); return TESTS_FAILED;
     }
@@ -382,6 +390,122 @@ struct Pitstop {
         return out;
     }
 
+    // ---------------------------------------------------------------- show and rename
+    static bool is_cpp(const fs::path& p) { return is_source(p) && p.filename() != "CMakeLists.txt" && p.extension() != ".cmake"; }
+    vector<Source> sources() {
+        vector<Source> v; walk(root, [&](const fs::path& p) { if (is_cpp(p)) { v.emplace_back(); v.back().path = p; v.back().rel = rep.rel(p.string()); } });
+        std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.rel < b.rel; });
+        std::atomic<size_t> next{0}; vector<std::thread> t; size_t n = std::min<size_t>(8, std::max(1u, std::thread::hardware_concurrency()));
+        for (size_t k = 0; k < n; k++) t.emplace_back([&] { for (size_t i; (i = next++) < v.size();) { auto& f = v[i]; f.text = read_file(f.path); f.code = code_only(f.text); f.split_lines(); f.items = Outline(f.text).items; } });
+        for (auto& x : t) x.join();
+        return v;
+    }
+    string body(const Source& f, const Item& i) {
+        string out = f.rel + ":" + std::to_string(i.line) + "\n"; int most = full ? 1000000 : 160, n = 0;
+        for (int l = i.line; l <= i.end; l++) { if (++n > most) { out += "  ... " + std::to_string(i.end - l + 1) + " more lines, up to line " + std::to_string(i.end) + "\n"; break; } string no = std::to_string(l); out += string(no.size() < 5 ? 5 - no.size() : 0, ' ') + no + "  " + clip(f.line(l), 300) + "\n"; }
+        return out;
+    }
+    static string place(const Source& f, int line) { auto* i = f.around(line, true); return f.rel + ":" + std::to_string(line) + (i ? "  in " + clip(Outline::show(*i), 110) : ""); }
+    string show(const string& want) {
+        auto all_ = sources(); string last = Source::last(want), outer = want.size() > last.size() ? Source::last(want.substr(0, want.size() - last.size() - 2)) : "", out; size_t most = full ? 100000 : 15;
+        auto list = [&](const string& title, const vector<string>& v) { if (v.empty()) return; out += "\n" + title + "\n"; for (size_t i = 0; i < v.size() && i < most; i++) out += "  " + v[i] + "\n"; if (v.size() > most) out += "  + " + std::to_string(v.size() - most) + " more, shown by --full\n"; };
+        vector<std::pair<const Source*, const Item*>> defs, decls;
+        for (auto& f : all_) for (auto& i : f.items) if (Source::last(i.name) == last && !last.empty() && (outer.empty() || f.owner(i) == outer)) (i.kind == Item::Declaration || i.kind == Item::Other ? decls : defs).push_back({&f, &i});
+        // A class before its constructors
+        std::stable_sort(defs.begin(), defs.end(), [](auto& a, auto& b) { return (a.second->kind == Item::Type) > (b.second->kind == Item::Type); });
+        if (defs.empty() && decls.empty()) return show_text(all_, want);
+        for (size_t i = 0; i < defs.size() && i < (full ? 1000 : 3); i++) out += (i ? "\n" : "") + body(*defs[i].first, *defs[i].second);
+        vector<string> rest; for (size_t i = full ? defs.size() : 3; i < defs.size(); i++) rest.push_back(defs[i].first->rel + ":" + std::to_string(defs[i].second->line) + "  " + Outline::show(*defs[i].second)); list("Also defined", rest);
+        rest.clear(); for (auto& [f, i] : decls) rest.push_back(f->rel + ":" + std::to_string(i->line) + "  " + Outline::show(*i)); list("Declared", rest);
+        // Who uses it
+        std::map<string, std::pair<int, string>> seen; vector<string> order;
+        for (auto& f : all_) {
+            std::set<size_t> own; for (auto& i : f.items) if (Source::last(i.name) == last) { bool first = true; each_name(f.code, last, [&](size_t at) { if (first && at >= f.starts[i.line - 1]) own.insert(at), first = false; }); }
+            each_name(f.code, last, [&](size_t at) {
+            if (own.count(at)) return;
+            int l = f.line_of(at);
+            auto* in = f.around(l, true); string k = f.rel + "|" + (in ? std::to_string(in->line) : "top"); auto& e = seen[k]; if (!e.first++) { e.second = place(f, l); order.push_back(k); }
+            });
+        }
+        rest.clear(); for (auto& k : order) rest.push_back(seen[k].second + (seen[k].first > 1 ? "  (" + std::to_string(seen[k].first) + " times)" : "")); list("Used by", rest);
+        // What it uses: names followed by ( that this project defines in one or two places
+        if (!defs.empty() && defs[0].second->kind == Item::Function) {
+            std::map<string, vector<string>> where; for (auto& f : all_) for (auto& i : f.items) if (i.kind == Item::Function || i.kind == Item::Type) where[Source::last(i.name)].push_back(f.rel + ":" + std::to_string(i.line) + "  " + Outline::show(i));
+            auto& [f, d] = defs[0]; size_t b = f->starts[d->line - 1], e = d->end < (int)f->starts.size() ? f->starts[d->end] : f->code.size(); std::set<string> done = {last}; rest.clear();
+            for (size_t i = b; i < e;) { if (!name_char(f->code[i])) { i++; continue; } size_t a = i; while (i < e && name_char(f->code[i])) i++; size_t q = i; while (q < e && f->code[q] == ' ') q++; if (q < e && (f->code[q] == '(' || f->code[q] == '{' || f->code[q] == '<')) { string w = f->code.substr(a, i - a); auto it = where.find(w); if (done.insert(w).second && it != where.end() && it->second.size() <= 2) for (auto& x : it->second) rest.push_back(x); } }
+            list("It uses", rest);
+        }
+        return out;
+    }
+    // Words from the screen, a log or an error message lead to the code that holds them.
+    string show_text(const vector<Source>& all_, const string& want) {
+        string low = lower(want), out; if (trim(want).empty()) return "pitstop: show what?\n"; vector<string> hits; vector<std::pair<const Source*, const Item*>> in;
+        for (auto& f : all_) { string t = lower(f.text); int before = 0; for (size_t i = t.find(low); i != t.npos; i = t.find(low, i + low.size())) { int l = f.line_of(i); if (l == before) continue; before = l; hits.push_back(place(f, l) + "\n      " + clip(trim(f.line(l)), 140)); auto* x = f.around(l); if (x && std::none_of(in.begin(), in.end(), [&](auto& y) { return y.second == x; })) in.push_back({&f, x}); } }
+        static const std::set<string> other = {".rc", ".ui", ".qml", ".json", ".xml", ".ini", ".cs", ".lua", ".toml", ".yaml", ".yml"}; std::error_code ec;
+        walk(root, [&](const fs::path& p) { if (!other.count(lower(p.extension().string())) || fs::file_size(p, ec) > 2000000) return; string s = read_file(p), t = lower(s); size_t i = t.find(low); if (i != t.npos) hits.push_back(rep.rel(p.string()) + ":" + std::to_string(1 + std::count(s.begin(), s.begin() + (long)i, '\n'))); });
+        if (hits.empty()) return "pitstop: nothing here is called or says " + want + "\n";
+        size_t most = full ? 100000 : 12; out = plural(hits.size(), "line") + " with this text\n"; for (size_t i = 0; i < hits.size() && i < most; i++) out += "  " + hits[i] + "\n"; if (hits.size() > most) out += "  + " + std::to_string(hits.size() - most) + " more, shown by --full\n";
+        if (in.size() == 1 || (in.size() == 2 && !full)) for (auto& [f, i] : in) out += "\n" + body(*f, *i);
+        return out;
+    }
+    int rename(const string& from, const string& to) {
+        auto good = [](const string& n) { return !n.empty() && !isdigit((unsigned char)n[0]) && std::all_of(n.begin(), n.end(), name_char); };
+        if (!good(from) || !good(to) || from == to) { printf("pitstop: rename needs two different names, such as `pitstop rename old_name new_name`\n"); return NOT_SET_UP; }
+        auto all_ = sources(); std::map<string, string> owners; size_t places = 0, files = 0, texts = 0; string taken, text_at;
+        for (auto& f : all_) {
+            for (auto& i : f.items) if (Source::last(i.name) == from && i.kind != Item::Other) { string o = f.owner(i); if (o != from) owners.insert({o, f.rel + ":" + std::to_string(i.line) + "  " + Outline::show(i)}); else owners.insert({"", f.rel + ":" + std::to_string(i.line)}); }
+            for (auto& i : f.items) if (i.name == from && i.kind == Item::Other) owners.insert({"", f.rel + ":" + std::to_string(i.line)});
+            each_name(f.code, to, [&](size_t at) { if (taken.empty()) taken = f.rel + ":" + std::to_string(f.line_of(at)); });
+        }
+        if (owners.empty()) { printf("pitstop: nothing called %s is defined here\n", from.c_str()); return NOT_SET_UP; }
+        if (!taken.empty()) { printf("pitstop: %s is already used, in %s. Nothing was changed\n", to.c_str(), taken.c_str()); return NOT_SET_UP; }
+        if (owners.size() > 1 && !all) { printf("pitstop: %zu different things are called %s. Nothing was changed\n", owners.size(), from.c_str()); for (auto& [o, w] : owners) printf("  %s\n", w.c_str()); printf("`pitstop rename %s %s --all` renames all of them\n", from.c_str(), to.c_str()); return NOT_SET_UP; }
+        vector<std::pair<const Source*, string>> edits;
+        for (auto& f : all_) {
+            string s; size_t at = 0, n = 0; each_name(f.code, from, [&](size_t i) { s += f.text.substr(at, i - at) + to; at = i + from.size(); n++; });
+            size_t m = 0; each_name(f.text, from, [&](size_t i) { if (f.code[i] == ' ') { m++; if (text_at.size() < 200) text_at += (text_at.empty() ? "" : ", ") + f.rel + ":" + std::to_string(f.line_of(i)); } }); texts += m;
+            if (n) { edits.push_back({&f, s + f.text.substr(at)}); places += n; files++; }
+        }
+        std::error_code ec; fs::remove_all(home / "undo", ec); if (!fs::exists(home / ".gitignore", ec)) write_file(home / ".gitignore", "*\n");
+        for (auto& [f, s] : edits) write_file(home / "undo" / f->rel, f->text);      // stays there if this is interrupted
+        for (auto& [f, s] : edits) write_file(f->path, s);
+        printf("pitstop: renamed %s to %s in %s, %s\n", from.c_str(), to.c_str(), plural(places, "place").c_str(), plural(files, "file").c_str()); fflush(stdout);
+        all = false; int code = check();
+        if (code == BUILD_FAILED || code == NOT_SET_UP || (code == TESTS_FAILED && !only_old)) { for (auto& [f, s] : edits) write_file(f->path, f->text); printf("pitstop: that did not work, so every file is back as it was\n"); return code; }
+        if (texts) printf("not changed: %s in comments and strings (%s)\n", plural(texts, "mention").c_str(), text_at.c_str());
+        return code;
+    }
+
+    // ---------------------------------------------------------------- what changed since the tests last passed
+    std::map<string, string> stamps() {
+        std::map<string, string> m; std::error_code ec; walk(root, [&](const fs::path& p) { if (is_source(p)) m[rep.rel(p.string())] = std::to_string(fs::file_size(p, ec)) + "." + std::to_string(fs::last_write_time(p, ec).time_since_epoch().count()); }); return m;
+    }
+    fs::path kept(const string& rel) const { return home / "good" / (hash_bytes(rel).str() + ".txt"); }
+    std::map<string, string> good_stamps() { std::map<string, string> m; for (auto& l : split(read_file(home / "good" / "files"), '\n')) if (size_t t = l.rfind('\t'); t != l.npos) m[l.substr(0, t)] = l.substr(t + 1); return m; }
+    void remember(const std::map<string, string>& before, const vector<const Test*>& bad) {
+        auto old = good_stamps(), now_ = stamps(); string s, b; std::error_code ec; fs::create_directories(home / "good", ec);
+        for (auto& [f, t] : now_) { auto o = old.find(f); bool same = o != old.end() && o->second == t; auto was = before.find(f); if (!same && was != before.end() && was->second == t) { fs::copy_file(root / f, kept(f), fs::copy_options::overwrite_existing, ec); same = !ec; } if (same) s += f + "\t" + t + "\n"; else if (o != old.end()) s += f + "\t" + o->second + "\n"; }
+        for (auto& [f, t] : old) if (!now_.count(f)) fs::remove(kept(f), ec);
+        for (auto* t : bad) b += t->name + "\n";
+        write_file(home / "good" / "files", s); write_file(home / "good" / "failing", b);
+    }
+    string since_good() {
+        auto old = good_stamps(), now_ = stamps(); if (old.empty()) return ""; string out; size_t n = 0, more = 0, most = full ? 1000 : 6;
+        for (auto& [f, t] : now_) {
+            auto o = old.find(f); if (o != old.end() && o->second == t) continue;
+            if (o == old.end()) { if (n++ < most) out += "  " + f + " is new\n"; else more++; continue; }
+            Source s; s.rel = f; s.text = read_file(root / f); s.split_lines(); s.items = Outline(s.text).items; string was = read_file(kept(f)); if (was == s.text) continue;
+            string last; for (auto& h : differences(split(was, '\n'), split(s.text, '\n'))) {
+                bool blank = true; for (auto* v : {&h.old, &h.now}) for (auto& l : *v) blank = blank && trim(l).empty(); if (blank) continue;
+                if (n++ >= most) { more++; continue; }
+                out += "  " + place(s, h.line) + "\n"; if (h.old.size() + h.now.size() <= 6) { for (auto& l : h.old) out += "    - " + clip(trim(l), 140) + "\n"; for (auto& l : h.now) out += "    + " + clip(trim(l), 140) + "\n"; }
+            }
+        }
+        for (auto& [f, t] : old) if (!now_.count(f)) { if (n++ < most) out += "  " + f + " is gone\n"; else more++; }
+        if (more) out += "  + " + std::to_string(more) + " more\n";
+        return out;
+    }
+
     // ---------------------------------------------------------------- called by the agent itself
     int hook(const string& self) {
         string in(std::istreambuf_iterator<char>(std::cin), {}); Json j = Json::parse(in); string ev = lower(j["hook_event_name"].text), dir = j["cwd"].text; std::error_code ec;
@@ -443,7 +567,7 @@ struct Pitstop {
         // Short on purpose. Agents know how to fix errors and write tests; they cannot know that this program exists.
         // Everything else is said by pitstop itself, at the moment it matters.
         string a = "<!-- pitstop:start -->\nAfter editing C++ code, run `pitstop` instead of the compiler or the tests. The work is done when it prints `ok`.\n\n"
-            "- `pitstop check --asan` also finds memory bugs.\n- `pitstop map <file>` and `pitstop find <name>` show where things are, with line numbers.\n"
+            "- `pitstop check --asan` also finds memory bugs.\n- `pitstop show <name>` prints a function, its callers and what it uses. It also takes text from the screen or a log. `pitstop map <file>` lists a file.\n- `pitstop rename <old> <new>` changes a name everywhere and checks the result.\n"
             "- A bug fix comes with a test that fails without it. Never weaken a test to make it pass.\n<!-- pitstop:end -->\n";
         string s = read_file(root / "AGENTS.md"); size_t b = s.find(kStart), e = s.find(kEnd);
         if (b != s.npos && e != s.npos) s.replace(b, e + strlen(kEnd) + (s[e + strlen(kEnd)] == '\n') - b, a); else s += (s.empty() ? "" : "\n") + a;
@@ -456,24 +580,29 @@ struct Pitstop {
 };
 
 int main(int argc, char** argv) {
-    Pitstop t; string cmd = "check", what, self = argv[0]; bool named = false;
+    Pitstop t; string cmd = "check", what, to, self = argv[0]; bool named = false;
     if (self.find_first_of("/\\") != self.npos) self = fs::absolute(self).string();
     for (int i = 1; i < argc; i++) {
         string a = argv[i];
         if (a == "--asan") t.asan = true; else if (a == "--all") t.all = true; else if (a == "--full") t.full = true;
         else if (a == "--version") { printf("pitstop %s\n", VERSION); return OK; }
-        else if (!named && std::set<string>{"check", "init", "uninit", "map", "find", "hook"}.count(a)) { cmd = a; named = true; }
-        else if ((cmd == "map" || cmd == "find") && what.empty() && a[0] != '-') what = a;
+        else if (!named && std::set<string>{"check", "init", "uninit", "map", "find", "show", "rename", "hook"}.count(a)) { cmd = a; named = true; }
+        else if ((cmd == "map" || cmd == "find" || cmd == "show" || cmd == "rename") && what.empty() && a[0] != '-') what = a;
+        else if (cmd == "rename" && to.empty() && a[0] != '-') to = a;
+        else if (cmd == "show" && a[0] != '-') what += " " + a;
         else {
             printf("pitstop %s: tells a coding agent whether its C++ edit is good\n\n"
                 "  pitstop                 build, then run only the tests the edit reached\n  pitstop check --asan    the same, looking for memory bugs\n"
                 "  pitstop check --all     run every test again\n  pitstop check --full    print every error\n"
                 "  pitstop map             a short tour of the project\n  pitstop map <file>      what is in a file, with line numbers\n  pitstop find <name>     where something is defined and used\n"
+                "  pitstop show <name>     a function with its callers and what it uses; also finds text, such as an error message\n  pitstop rename <a> <b>  change a name everywhere, check, and undo it if that breaks something\n"
                 "  pitstop init            connect the coding agents of this project\n  pitstop uninit          undo that\n", VERSION);
             return a == "--help" || a == "-h" ? OK : NOT_SET_UP;
         }
     }
     if (cmd == "map") { t.locate(); printf("%s", (what.empty() ? t.map() : t.map_file(what)).c_str()); return OK; }
     if (cmd == "find") { t.locate(); printf("%s", t.find(what).c_str()); return OK; }
+    if (cmd == "show") { t.locate(); printf("%s", t.show(what).c_str()); return OK; }
+    if (cmd == "rename") { if (!t.locate()) return t.check(); return t.rename(what, to); }
     return cmd == "init" ? t.init() : cmd == "uninit" ? t.uninit() : cmd == "hook" ? t.hook(self) : t.check();
 }
