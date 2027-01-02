@@ -4,7 +4,7 @@
 
 <h1>Pitstop</h1>
 
-<p dir="rtl"><b>أمر واحد يقول للـ AI إذا تعديله على كود C++‎ أو C#‎ سليم أو لا.</b></p>
+<p dir="rtl"><b>أمر واحد يقول للـ AI إذا تعديله على الكود سليم أو لا.</b></p>
 
 <p dir="rtl">
 <a href="#التركيب">التركيب</a> &nbsp;·&nbsp;
@@ -17,6 +17,9 @@
 <p>
 <img src="https://img.shields.io/badge/C%2B%2B-CMake%20%C2%B7%20Visual%20Studio-3b82f6?style=flat-square&labelColor=1b2130" alt="C++">
 <img src="https://img.shields.io/badge/C%23-.NET%208%20and%20newer-8b5cf6?style=flat-square&labelColor=1b2130" alt="C#">
+<img src="https://img.shields.io/badge/Python-pytest%20%C2%B7%20unittest-0d9488?style=flat-square&labelColor=1b2130" alt="Python">
+<img src="https://img.shields.io/badge/JavaScript%20%C2%B7%20TypeScript-Vitest%20%C2%B7%20Jest%20%C2%B7%20Mocha%20%C2%B7%20Node-ca8a04?style=flat-square&labelColor=1b2130" alt="JavaScript, TypeScript">
+<img src="https://img.shields.io/badge/Roblox-Luau%20%C2%B7%20Rojo-e11d48?style=flat-square&labelColor=1b2130" alt="Roblox">
 <img src="https://img.shields.io/badge/runs%20on-Windows%20%C2%B7%20Linux-64748b?style=flat-square&labelColor=1b2130" alt="Windows, Linux">
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-d97706?style=flat-square&labelColor=1b2130" alt="MIT"></a>
 </p>
@@ -105,6 +108,8 @@ pitstop init
 
 تحت كل خطأ يكتب شنو الصح: الاسم الصحيح ومكانه، أو الملف الناقص.
 
+وفي Python وJavaScript وRoblox ما في compiler يطلّع الأغلاط، فـ Pitstop يطلّعها بنفسه: اسم مو موجود، أو `import` غلط، أو دالة مو موجودة في الملف الثاني.
+
 وتحت كل اختبار خرب يكتب أي تعديل خرّبه، والدوال اللي بينهم. واللي كان خربان من قبل يقول لك عنه، فما يضيع الـ AI وقته عليه.
 
 </td>
@@ -147,7 +152,15 @@ pitstop init
 </tr>
 </table>
 
-ملف واحد، ما يحتاج إلا الـ compiler اللي عندك، وما يغيّر شي في كودك. اللي يبنيه يحطه في مجلد خاص فيه اسمه <code dir="ltr">.pitstop</code>.
+ملف واحد، ما يحتاج إلا الأدوات اللي تبني وتختبر فيها أصلًا، وما يغيّر شي في كودك. اللي يبنيه يحطه في مجلد خاص فيه اسمه <code dir="ltr">.pitstop</code>.
+
+## مع شنو يشتغل
+
+- **C++‎** مع CMake أو Visual Studio.
+- **C#‎** مع ‎.NET 8 وأحدث.
+- **Python** مع pytest وunittest.
+- **JavaScript وTypeScript** مع Vitest وJest وMocha وNode. وفي برامج Electron يربط كود الشاشة بالكود اللي يرد عليه في البرنامج.
+- **Roblox** إذا السكربتات ملفات على الكمبيوتر، مثل Rojo. السكربتات اللي داخل Roblox Studio بس ما يشوفها.
 
 ## الأمر <code dir="ltr">/pitstop</code>
 
@@ -184,12 +197,13 @@ pitstop init
 
 - **السرعة:** الرسم اللي فوق على مشروعين حقيقيين كبار، بدون ما نغيّر فيهم شي.
 - **القراءة:** إذا خرب اختبار في Abseil، الـ AI يقرأ 1,600 حرف بدل 25,000.
-- **ما يفوّت شي:** خرّبنا Abseil متعمدين في 10 أماكن وPolly في 8، وقارنا مع تشغيل كل الاختبارات. Pitstop مسك كل اختبار لازم يفشل: 16 في Abseil و95 في Polly.
-- **منو يستدعي منو:** في LevelDB يعرف 99.4% من الروابط الحقيقية، و99.4% من اللي يقوله صح.
+- **ما يفوّت شي:** خرّبنا Abseil متعمدين في 10 أماكن وPolly في 8، وقارنا مع تشغيل كل الاختبارات. Pitstop مسك كل اختبار لازم يفشل: 16 في Abseil و95 في Polly. وفي Python وJavaScript خرّبنا خمس مشاريع عشوائي 105 مرات، وكل مرة طلعت نفس النتيجة.
+- **منو يستدعي منو:** في LevelDB يعرف 99.4% من الروابط الحقيقية، و99.4% من اللي يقوله صح. وفي React Hook Form، وهو TypeScript، يعرف 99.9%.
 
 ## لازم تعرف
 
-- يشغّل الاختبارات، ما يكتبها. وبدون اختبارات يقول لك بس إن الكود ينبني.
+- يشغّل الاختبارات، ما يكتبها. وبدون اختبارات يقول لك بس إن الكود ينبني، أو في Python وJavaScript وRoblox إنه ما يشوف غلط.
+- الأغلاط في هاللغات ما يقولها إلا إذا كان متأكد، فما يمسكها كلها.
 - إذا تغيّر أي ملف غير الكود، يشغّل كل الاختبارات احتياطًا. تقدر تحدد الملفات المهمة بـ `data` داخل <code dir="ltr">.pitstop.conf</code>.
 - الاختبارات اللي تعتمد على النت أو الساعة اكتبها تحت `always`.
 - الأمر `pitstop slow` يقول لك شنو اللي ياكل الوقت.

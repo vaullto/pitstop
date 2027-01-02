@@ -5,7 +5,7 @@ Written for a coding agent that installs Pitstop for somebody. The steps work as
 ## Before you begin
 
 - **Git**, **CMake 3.20 or newer** and **a C++20 compiler**. On Windows, Visual Studio 2022 or newer, or its Build Tools, brings the last two with the workload "Desktop development with C++". The script finds them there, even when `cmake` is not on the PATH. If they are missing, tell the person first: they take several gigabytes.
-- **For C# projects**, the .NET SDK 8 or newer.
+- **For C# projects**, the .NET SDK 8 or newer. **For Python**, version 3.8 or newer, with the packages that the tests need. **For JavaScript and TypeScript**, Node 20 or newer, and the packages of the project installed with `npm install`. **For Roblox**, the scripts as files on the computer, as with Rojo.
 - The steps use the network and write outside the project: into the home folder and, on Windows, to the PATH of this user. If you work in a sandbox, ask for that permission now.
 
 ## 1. Build it
@@ -26,9 +26,9 @@ git clone https://github.com/vaullto/pitstop ~/.local/share/pitstop
 ~/.local/share/pitstop/install.sh
 ```
 
-The script builds Pitstop in less than a minute, puts it on the PATH and runs `pitstop plugin`. That gives `/pitstop` to Codex and Claude Code, and the live map to the ChatGPT and Claude apps.
+The script builds Pitstop in about a minute, puts it on the PATH and runs `pitstop plugin`. That gives `/pitstop` to Codex and Claude Code, and the live map to the ChatGPT and Claude apps.
 
-**Check:** near the end it prints the version, such as `pitstop 0.5.0`. Terminals and apps that are open already do not know the new PATH. Until they are restarted, use the full path: `%LOCALAPPDATA%\Pitstop\bin\pitstop.exe`, or `~/.local/bin/pitstop`. If a new terminal still shows an older version, `where.exe pitstop` or `which -a pitstop` finds the old copy. Delete that one.
+**Check:** near the end it prints the version, such as `pitstop 0.6.0`. Terminals and apps that are open already do not know the new PATH. Until they are restarted, use the full path: `%LOCALAPPDATA%\Pitstop\bin\pitstop.exe`, or `~/.local/bin/pitstop`. If a new terminal still shows an older version, `where.exe pitstop` or `which -a pitstop` finds the old copy. Delete that one.
 
 ## 2. Connect a project
 
@@ -39,17 +39,19 @@ pitstop init
 pitstop
 ```
 
-`init` writes short instructions to `AGENTS.md` and adds hooks for the agents it finds there. The first `pitstop` builds everything once, so it takes as long as a full build. Later ones are short.
+`init` writes short instructions to `AGENTS.md` and adds hooks for the agents it finds there. The first `pitstop` builds everything and runs every test once, so it takes as long as that does. Later ones are short.
 
 **Check:** the last line begins with `pitstop: ok`. Otherwise:
 
 | It says | Do this |
 |---|---|
-| `wrote .pitstop.conf` | The project is not built with CMake or the .NET SDK. Open `.pitstop.conf` and put in the command that builds it and where its test programs are |
+| `wrote .pitstop.conf` | The project is not built with CMake or the .NET SDK, and has no Python, JavaScript or Luau. Open `.pitstop.conf` and put in the command that builds it and where its test programs are |
 | `BUILD FAILED` or `CONFIGURE FAILED` | Read the errors. If the project needs options, put them into `.pitstop.conf`, such as `cmake = -DMY_OPTION=ON` |
 | it built the wrong solution | Name the right one in `.pitstop.conf`: `solution = src/App.slnx` |
 | tests `failed before your edits too` | They were broken before. Pitstop works; tell the person which tests those are |
-| `this project has no tests` | Pitstop can only see whether the code compiles. Offer to write a first test |
+| `CHECK FAILED` | It found mistakes in Python, JavaScript or Luau code. Read them. A name that does exist when the program runs goes into `.pitstop.conf`, as in `known = myGlobal` |
+| `no test ran` | It says why, such as packages that are not installed, or the wrong Python. Another one is named in `.pitstop.conf`, as in `python = C:/Python312/python.exe` |
+| `this project has no tests` | Pitstop can only see whether the code compiles, or has mistakes that show without running it. Offer to write a first test |
 
 ## 3. Tell the person
 

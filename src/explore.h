@@ -1,7 +1,7 @@
 // The project's own code as an agent needs it: one function with everything around it, one name changed
 // everywhere, and what is different since the tests last passed.
 #pragma once
-#include "outline.h"
+#include "tree.h"
 #include <atomic>
 #include <functional>
 #include <mutex>
@@ -56,15 +56,24 @@ struct Source {
     string line(int n) const { if (n < 1 || n > (int)starts.size()) return ""; size_t b = starts[n - 1], e = n < (int)starts.size() ? starts[n] - 1 : text.size(); string l = text.substr(b, e - b); if (!l.empty() && l.back() == '\r') l.pop_back(); return l; }
     void split_lines() { starts = {0}; for (size_t i = 0; i < text.size(); i++) if (text[i] == '\n') starts.push_back(i + 1); }
     const Item* around(int l, bool type = false) const { const Item* r = nullptr; for (auto& i : items) if (i.line <= l && i.end >= l && (i.kind == Item::Function || (type && i.kind == Item::Type))) if (!r || i.line >= r->line) r = &i; return r; }
-    bool sharp() const { return is_sharp(path.empty() ? fs::path(rel) : path); }
+    bool sharp() const { return lang() == Lang::Sharp; }
+    Lang lang() const { return lang_of(path.empty() ? fs::path(rel) : path); }
+    const char* dot() const { return lang() == Lang::Cpp ? "::" : "."; }
+    std::shared_ptr<Tree> tree;     // of a script
     void load() { text = read_file(path); read(); }
-    void read() { if (is_markup(rel)) { code = markup_code(text); split_lines(); return; } size_t bom = text.starts_with("\xef\xbb\xbf") ? 3 : 0; code = code_only(text, sharp()); code.replace(0, bom, bom, ' '); split_lines(); items = Outline(string_view(text).substr(bom), sharp()).items; }
+    void read() { if (is_markup(rel)) { code = markup_code(text); split_lines(); return; } size_t bom = text.starts_with("\xef\xbb\xbf") ? 3 : 0; split_lines(); if (is_script(lang())) { read_script(); return; } code = code_only(text, sharp()); code.replace(0, bom, bom, ' '); items = Outline(string_view(text).substr(bom), sharp()).items; }
+    void read_script() {
+        tree = std::make_shared<Tree>(); tree->text = std::make_shared<const string>(text); tree->lang = lang(); items.clear(); code = text; if (text.starts_with("\xef\xbb\xbf")) code.replace(0, 3, 3, ' ');
+        if (tree->lang == Lang::Python) PythonReader r(*tree); else if (tree->lang == Lang::Luau) LuauReader r(*tree); else ScriptReader r(*tree, lower(fs::path(rel).extension().string()));
+        for (auto [a, b] : tree->blank) for (size_t k = a; k < b && k < code.size(); k++) if (code[k] != '\n') code[k] = ' ';
+        string f = lower(rel.substr(rel.rfind('/') == rel.npos ? 0 : rel.rfind('/') + 1)), where = "/" + lower(rel); bool folder = false; if (tree->lang != Lang::Python) for (const char* d : {"/test/", "/tests/", "/spec/", "/specs/", "/e2e/", "/cypress/"}) folder = folder || has(where, d); TreeItems(*tree, items, folder || f.starts_with("test") || has(f, "_test.") || has(f, ".test.") || has(f, ".spec.") || has(f, "_spec.") || f == "conftest.py" || has("/" + lower(rel), "/__tests__/"));
+    }
     string owner(const Item& i) const {     // the class it belongs to
         if (size_t c = i.name.rfind("::"); c != i.name.npos) return last(i.name.substr(0, c));
         return i.parent >= 0 && i.parent < (int)items.size() ? last(items[i.parent].name) : "";
     }
     // Cart::total, and in C# Cart.Total
-    string full(const Item& i) const { string n = last(i.name), o = owner(i); return o.empty() ? n : o + (sharp() ? "." : "::") + n; }
+    string full(const Item& i) const { string n = last(i.name), o = owner(i); return o.empty() ? n : o + dot() + n; }
     static string last(const string& n) { size_t c = n.rfind("::"); return c == n.npos ? n : n.substr(c + 2); }
 };
 
@@ -73,10 +82,12 @@ struct Source {
 struct Phrase { size_t at; vector<string> parts; };
 inline size_t letters(const string& s) { return (size_t)std::count_if(s.begin(), s.end(), [](unsigned char c) { return isalnum(c) || c >= 0xc0; }); }
 inline vector<Phrase> phrases(const Source& f) {
-    vector<Phrase> v; const string& s = f.text; if (is_markup(f.rel)) return v;
-    for (size_t i = f.code.find('"'); i != f.code.npos; i = f.code.find('"', i + 1)) {
-        size_t a = i, e = s.size(); bool raw = false;
-        if (f.sharp()) { e = sharp_text(s, i, [](size_t, size_t) {}); if (e <= i) continue; for (; a < e && s[a] != '"'; a++) raw = raw || s[a] == '@'; while (a < e && s[a] == '"') a++; while (e > a && s[e - 1] == '"') e--; }
+    vector<Phrase> v; const string& s = f.text; if (is_markup(f.rel)) return v; bool script = is_script(f.lang()); const char* marks = !script ? "\"" : f.lang() == Lang::Python ? "\"'" : "\"'`";
+    for (size_t i = f.code.find_first_of(marks); i != f.code.npos; i = f.code.find_first_of(marks, i + 1)) {
+        size_t a = i, e = s.size(), next = i; bool raw = false;
+        if (script) { bool three = f.lang() == Lang::Python && f.code.compare(i, 3, string(3, s[i])) == 0; size_t w = three ? 3 : 1; a = e = i + w; raw = f.lang() == Lang::Python && i && (s[i - 1] == 'r' || s[i - 1] == 'R');
+            for (; e < s.size(); e++) { if (s[e] == '\\') { e++; continue; } if (s[e] == s[i] && (!three || s.compare(e, 3, string(3, s[i])) == 0)) break; if (s[e] == '\n' && !three && s[i] != '`') break; if (s[i] == '`' && s[e] == '{') for (int n = 0; e < s.size(); e++) { n += (s[e] == '{') - (s[e] == '}'); if (!n) break; } } next = e + w - 1; }
+        else if (f.sharp()) { e = sharp_text(s, i, [](size_t, size_t) {}); if (e <= i) continue; for (; a < e && s[a] != '"'; a++) raw = raw || s[a] == '@'; while (a < e && s[a] == '"') a++; while (e > a && s[e - 1] == '"') e--; }
         else if (size_t p = s.find('(', i); i && s[i - 1] == 'R' && p != s.npos && p - i < 18) { raw = true; e = std::min(e, s.find(")" + s.substr(i + 1, p - i - 1) + "\"", p)); a = p + 1; }
         else for (a = i + 1, e = a; e < s.size() && s[e] != '"' && s[e] != '\n'; e++) if (s[e] == '\\') e++;
         e = std::min(e, s.size()); Phrase p{i, {}}; string t; auto cut = [&] { t = trim(t); if (!t.empty()) p.parts.push_back(lower(t)); t.clear(); };
@@ -84,11 +95,12 @@ inline vector<Phrase> phrases(const Source& f) {
             char c = s[k], d = k + 1 < e ? s[k + 1] : 0;
             if (c == '\\' && !raw) { k++; if (d == '"' || d == '\\' || d == '\'') t += d; else cut(); }
             else if ((c == '{' || c == '}' || c == '%') && d == c) { t += c; k++; }
+            else if (c == '$' && d == '{' && s[i] == '`') {}
             else if (c == '{') { size_t z = k; for (int n = 0; z < e; z++) if (s[z] == '{') n++; else if (s[z] == '}' && !--n) break; if (z < e) { cut(); k = z; } else t += c; }
             else if (c == '%') { size_t z = k + 1; while (z < e && (isdigit((unsigned char)s[z]) || (s[z] && strchr("-+#.*$lhzjtLqI", s[z])))) z++; if (z < e && isalpha((unsigned char)s[z])) { cut(); k = z; } else if (z > k + 1) { cut(); k = z - 1; } else t += c; }
             else if (isspace((unsigned char)c)) { if (!t.empty() && t.back() != ' ') t += ' '; } else t += c;
         }
-        cut(); if (!p.parts.empty()) v.push_back(std::move(p));
+        cut(); if (!p.parts.empty()) v.push_back(std::move(p)); i = next;
     }
     return v;
 }

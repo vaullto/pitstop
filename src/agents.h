@@ -69,8 +69,17 @@ inline string set_hooks(const fs::path& root, const Agent& a, bool on) {
 }
 
 // "cmake --build build && ctest --test-dir build | tail", or "dotnet test", asks what pitstop answers better. Anything
-// less plain than that returns "" and runs as it was written. cd_to: the folder the command moved to.
-inline string instead_of(string c, string& cd_to) {
+// less plain than that returns "" and runs as it was written. cd_to: the folder the command moved to.  script: it runs the
+// tests of Python or JavaScript, all of them and not just some.
+inline bool whole_script_tests(const string& part) {
+    vector<string> w; for (auto& x : split(part, ' ')) if (!x.empty()) w.push_back(x); size_t i = 0; auto at = [&](size_t k) { return k < w.size() ? w[k] : string(); }; auto is = [](const string& x, std::initializer_list<const char*> v) { return std::any_of(v.begin(), v.end(), [&](auto* y) { return x == y; }); };
+    if ((at(0) == "uv" || at(0) == "poetry" || at(0) == "pipenv" || at(0) == "hatch") && at(1) == "run") i = 2; else if (is(at(0), {"npx", "bunx"})) i = 1; else if (is(at(0), {"pnpm", "yarn", "npm", "bun"}) && at(1) == "exec") i = 2;
+    bool py = false; if (is(at(i), {"python", "python3", "py"}) && at(i + 1) == "-m" && is(at(i + 2), {"pytest", "unittest"})) { py = true; i += 3; if (at(i) == "discover") i++; } else if (at(i) == "pytest") { py = true; i++; }
+    else if (is(at(i), {"npm", "pnpm", "yarn", "bun"}) && i == 0) { i++; if (at(0) == "bun" && at(i) == "test") return false; if (at(i) == "run" || at(i) == "run-script") i++; if (at(i) != "test" && !(at(0) == "npm" && at(i) == "t")) return false; i++; if (at(i) == "--") i++; }
+    else if (at(i) == "node" && at(i + 1) == "--test") i += 2; else if (at(i) == "vitest" || (at(i) == "pnpm" && at(i + 1) == "vitest")) i += at(i) == "pnpm" ? 2 : 1; else if (is(at(i), {"jest", "mocha"})) i++; else return false;
+    for (; i < w.size(); i++) { const string& x = w[i]; if (py ? is(x, {"-q", "-qq", "-v", "-vv", "-x", "-s", "-ra", "-rf", "-l", "--no-header", "--color=no", "--disable-warnings"}) || x.starts_with("--tb=") || x.starts_with("--maxfail") : is(x, {"run", "--run", "--silent", "-s", "--verbose", "--ci", "--no-color", "--colors=false", "--watch=false", "--watchAll=false", "--passWithNoTests", "--bail", "--no-coverage", "--runInBand", "-i"}) || x.starts_with("--reporter=") || x.starts_with("--bail=")) continue; return false; } return true;
+}
+inline string instead_of(string c, string& cd_to, bool* script = nullptr) {
     string l = lower(c); if (has(l, "release") || has(l, "relwithdebinfo")) return "";
     for (const char* cut : {"| tail", "| head"}) if (size_t p = c.find(cut); p != c.npos && c.find_first_of("&;|", p + 1) == c.npos) c = c.substr(0, p);
     for (size_t p; (p = c.find("2>&1")) != c.npos;) c.erase(p, 4);
@@ -82,6 +91,8 @@ inline string instead_of(string c, string& cd_to) {
         string w = part.substr(0, part.find(' '));
         if (w == "cd" && out.empty() && !tests) { cd_to = trim(part.substr(2)); if (cd_to.size() > 1 && (cd_to[0] == '"' || cd_to[0] == '\'')) cd_to = cd_to.substr(1, cd_to.size() - 2); out = part + " && "; }
         else if (part == "dotnet test" || part.starts_with("dotnet test ")) { for (const char* no : {"--filter", "--list-tests", "--collect", "--logger", "--settings", " -s ", " -l ", " -t", "--framework", " -f ", "--help", " -h", "--blame", ".dll", " -p:", "--no-build"}) if (has(part, no)) return ""; tests = true; }
+        else if (script && whole_script_tests(part)) { tests = true; *script = true; }
+        else if (script && (part == "npx tsc --noEmit" || part == "tsc --noEmit" || part == "npm run typecheck" || part == "npm run type-check")) { *script = true; }
         else if (part.starts_with("dotnet build") || part == "dotnet restore") {}
         else if (w == "ctest") { for (const char* no : {"--version", "--help", " -N", "--show-only", " -S", " -D", " -T", " -M", "--repeat", "--print-labels", "--rerun"}) if (has(part, no)) return ""; tests = true; }
         else if (!(part.starts_with("cmake --build") && !has(part, "--target install")) && !part.starts_with("cmake -") && w != "ninja" && w != "make") return "";

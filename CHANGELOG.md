@@ -1,5 +1,15 @@
 # Changes
 
+## 0.6.0 (January 2, 2027)
+
+- **Python, JavaScript, TypeScript and Roblox Lua**, with everything that C++ and C# have: the map, `show`, `rename` and checks.
+- **Mistakes without a compiler.** A name that does not exist, a wrong import, a function that the other file does not have, a missing package: each with what would be right.
+- **Only the tests that an edit reaches**, with pytest, unittest, Vitest, Jest, Mocha and `node --test`. Types are checked with the project's own TypeScript.
+- **From one part of a program to the other:** Electron's `ipcRenderer.invoke` and `ipcMain.handle`, and Roblox's `FireServer` and `OnServerEvent`.
+- Finished programs in the project folder, packed by Electron, PyInstaller or Nuitka, are not taken for its code.
+- A remark after a setting in `.pitstop.conf`, as in `ahead = off  # like this`, no longer counts as part of the setting.
+- `show` with several names prints those that exist and says which do not.
+
 ## 0.5.0 (January 2, 2027)
 
 - **C#** and other .NET projects: the map, `show`, `rename` and checks. Only test projects whose code changed run again.

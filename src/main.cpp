@@ -1,4 +1,4 @@
-// Pitstop: one command that tells a coding agent whether its C++ or C# edit is good.
+// Pitstop: one command that tells a coding agent whether its edit is good, in C++, C#, Python, JavaScript, TypeScript and Luau.
 #include "agents.h"
 #include "dotnet.h"
 #include "explore.h"
@@ -6,10 +6,11 @@
 #include "help.h"
 #include "release.h"
 #include "report.h"
+#include "js_tests.h"
 #include <atomic>
 #include <iostream>
 
-constexpr const char* VERSION = "0.5.0";
+constexpr const char* VERSION = "0.6.0";
 constexpr int OK = 0, BUILD_FAILED = 1, TESTS_FAILED = 2, NOT_SET_UP = 3;
 
 static string secs(double s) { char b[32]; snprintf(b, 32, "%.1fs", s); return b; }
@@ -19,16 +20,29 @@ struct Config {
     std::multimap<string, string> kv;
     string get(const string& k, const string& d = "") const { auto i = kv.find(k); return i == kv.end() ? d : i->second; }
     vector<string> all(const string& k) const { vector<string> v; for (auto [a, b] = kv.equal_range(k); a != b; ++a) v.push_back(a->second); return v; }
+    // Without the remark that may follow it: `ahead = off    # like this`.
+    static string plain(const string& v) { char q = 0; for (size_t i = 0; i < v.size(); i++) { if (q) { if (v[i] == q) q = 0; } else if (v[i] == '"' || v[i] == '\'') q = v[i]; else if (v[i] == '#' && (!i || isspace((unsigned char)v[i - 1]))) return v.substr(0, i); } return v; }
     void load(const fs::path& p) {
-        for (auto& l : split(read_file(p), '\n')) { string t = trim(l); size_t e = t.find('='); if (!t.empty() && t[0] != '#' && e != t.npos) kv.emplace(trim(t.substr(0, e)), trim(t.substr(e + 1))); }
+        for (auto& l : split(read_file(p), '\n')) { string t = trim(l); size_t e = t.find('='); if (!t.empty() && t[0] != '#' && e != t.npos) kv.emplace(trim(t.substr(0, e)), trim(plain(t.substr(e + 1)))); }
     }
 };
 
 // ---------------------------------------------------------------- what is on disk
 static bool is_project(const fs::path& p) { string e = lower(p.extension().string()); return e == ".csproj" || e == ".vbproj" || e == ".fsproj"; }
+// A program that was packed for customers, with copies of the scripts in it: by Electron, PyInstaller or Nuitka. Also a whole Python beside the code.
+static bool finished_program(const fs::path& p, const string& name, const string& low) {
+    std::error_code ec; auto in = [&](const char* f) { return fs::exists(p / f, ec); };
+    if (low.ends_with("-unpacked") || has(low, "-win32-") || has(low, "-linux-") || has(low, "-darwin-")) return in("resources") || in("LICENSES.chromium.html");
+    if (low.starts_with("release") || low.starts_with("dist") || low.starts_with("out") || low.starts_with("build")) if (in("builder-debug.yml") || in("builder-effective-config.yaml")) return true;
+    if (low == "dist" || low == "build") for (fs::directory_iterator i(p.parent_path(), ec), e; !ec && i != e; i.increment(ec)) if (i->path().extension() == ".spec") return true;
+    for (const char* e : {".build", ".dist", ".onefile-build"}) if (name.ends_with(e) && fs::exists(p.parent_path() / (name.substr(0, name.size() - string(e).size()) + ".py"), ec)) return true;
+    return (low == "lib" || low.starts_with("python3")) && in("os.py") && in("abc.py");
+}
 static bool skip_dir(const fs::path& p) {
-    static const std::set<string> no = {".git", ".vs", ".pitstop", "node_modules", ".idea", ".vscode", ".cache", "TestResults"}; std::error_code ec; string n = p.filename().string(), l = lower(n);
-    if (no.count(n) || fs::exists(p / "CMakeCache.txt", ec) || fs::exists(p / "build.ninja", ec)) return true;
+    static const std::set<string> no = {".git", ".vs", ".pitstop", "node_modules", ".idea", ".vscode", ".cache", "TestResults", "__pycache__", ".venv", ".tox", ".nox", ".mypy_cache", ".pytest_cache", ".ruff_cache", "site-packages", ".next", ".nuxt", ".svelte-kit", ".turbo", ".parcel-cache", "bower_components", ".yarn", ".pnpm-store", "_Index"}; std::error_code ec; string n = p.filename().string(), l = lower(n);
+    if (no.count(n) || fs::exists(p / "CMakeCache.txt", ec) || fs::exists(p / "build.ninja", ec) || fs::exists(p / "pyvenv.cfg", ec) || n.ends_with(".egg-info")) return true;
+    if (l == "dist" || l == "build" || l == "out" || l == "coverage" || l == "htmlcov") for (const char* f : {"package.json", "pyproject.toml", "setup.py", "tsconfig.json"}) if (fs::exists(p.parent_path() / f, ec)) return true;       // what these tools make
+    if (finished_program(p, n, l)) return true;
     if (l == "bin" || l == "obj") { for (fs::directory_iterator i(p.parent_path(), ec), e; !ec && i != e; i.increment(ec)) if (is_project(i->path())) return true; return fs::exists(p / "project.assets.json", ec); }
     return l == "artifacts" && fs::is_directory(p / "obj", ec);       // what dotnet builds
 }
@@ -41,7 +55,7 @@ template <class F> static void walk(const fs::path& dir, F each, bool all = fals
 }
 static bool is_source(const fs::path& p) {
     static const std::set<string> x = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tpp", ".cppm", ".ixx", ".cmake", ".cs"};
-    return x.count(lower(p.extension().string())) || p.filename() == "CMakeLists.txt";
+    return x.count(lower(p.extension().string())) || p.filename() == "CMakeLists.txt" || script_file(p);
 }
 static bool is_code(const fs::path& p) {
     static const std::set<string> x = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tpp", ".cppm", ".ixx", ".cmake", ".rc", ".cs", ".csproj", ".vb", ".vbproj", ".fs", ".fsproj", ".xaml", ".axaml", ".resx", ".razor", ".cshtml", ".ruleset", ".snk", ".natvis", ".sln", ".slnx", ".vcxproj", ".filters", ".user", ".props", ".targets",
@@ -97,22 +111,30 @@ struct Pitstop {
 
     bool locate() {
         if (!home.empty()) return true;      // rename looks for the project before the check does
-        std::error_code ec; fs::path p = fs::current_path(), cm, net, near; bool apart = false;      // a C# solution of its own inside a larger CMake project
+        std::error_code ec; fs::path p = fs::current_path(), cm, net, near, script; bool apart = false;      // a C# solution of its own inside a larger CMake project
         for (fs::path d = p;; d = d.parent_path()) {
             if (fs::exists(d / ".pitstop.conf", ec)) { root = d; break; }
             if (fs::exists(d / "CMakeLists.txt", ec)) {
                 cm = d;     // in a subfolder keep climbing, but a project you stand in is the one you mean
                 if (d == p && has(lower(read_file(d / "CMakeLists.txt")), "project(")) { root = d; break; }
             }
-            if (bool git = fs::exists(d / ".git", ec); git || d == d.parent_path()) { root = apart && !cm.empty() ? net : !cm.empty() ? cm : git ? d : !net.empty() ? net : !near.empty() ? near : p; break; }
+            if (bool git = fs::exists(d / ".git", ec); git || d == d.parent_path()) { root = apart && !cm.empty() ? net : !cm.empty() ? cm : git ? d : !net.empty() ? net : !near.empty() ? near : !script.empty() ? script : p; break; }
+            if (script.empty()) for (const char* f : {"package.json", "pyproject.toml", "setup.py", "setup.cfg", "requirements.txt", "pytest.ini", "tox.ini", "default.project.json", "tsconfig.json", "deno.json", "wally.toml", ".luaurc"}) if (fs::exists(d / f, ec)) { script = d; break; }
             for (fs::directory_iterator i(d, ec), e; !ec && i != e; i.increment(ec)) { string x = lower(i->path().extension().string()); if (net.empty() && (x == ".sln" || x == ".slnx")) { net = d; string t = lower(read_file(i->path())); apart = cm.empty() && has(t, ".csproj") && !has(t, ".vcxproj"); } if (near.empty() && x == ".csproj") near = d; }
         }
-        const char* outer = getenv("PITSTOP_RUNNING"); again = outer && has(outer, "|" + root.string() + "|");
-        string run_id = (outer ? string(outer) : "") + "|" + root.string() + "|";
-        put_env("PITSTOP_RUNNING", run_id);
-        cfg.load(root / ".pitstop.conf"); home = root / ".pitstop"; rep.root = root; build = home / (asan ? "asan" : "build");
-        mode = !cfg.get("build").empty() ? "custom" : fs::exists(root / cfg.get("source", ".") / "CMakeLists.txt", ec) ? "cmake" : !(target = net_target()).empty() ? "dotnet" : "";
+        const char* o = getenv("PITSTOP_RUNNING"); string outer = o ? o : "";
+        auto take = [&] {
+            again = has(outer, "|" + root.string() + "|"); put_env("PITSTOP_RUNNING", outer + "|" + root.string() + "|");
+            cfg = {}; cfg.load(root / ".pitstop.conf"); home = root / ".pitstop"; rep.root = root; build = home / (asan ? "asan" : "build");
+            mode = !cfg.get("build").empty() ? "custom" : fs::exists(root / cfg.get("source", ".") / "CMakeLists.txt", ec) ? "cmake" : !(target = net_target()).empty() ? "dotnet" : has_scripts() ? "scripts" : "";
+        };
+        take();
+        // Scripts with a project file of their own inside a C++ or C# project: whoever stands in that folder means them.
+        if ((mode == "cmake" || mode == "dotnet") && root != p && cm != p && net != p && near != p) for (const char* f : {"package.json", "pyproject.toml", "setup.py", "default.project.json"}) if (fs::exists(p / f, ec)) { fs::path was = root; root = p; if (has_scripts()) take(); else root = was; break; }
         return !mode.empty();
+    }
+    bool has_scripts() const {
+        std::error_code ec; size_t n = 0; for (fs::recursive_directory_iterator i(root, fs::directory_options::skip_permission_denied, ec), e; !ec && i != e && n < 20000; i.increment(ec), n++) if (i->is_directory(ec)) { if (skip_dir(i->path()) || i.depth() > 8) i.disable_recursion_pending(); } else if (script_file(i->path())) return true; return false;
     }
     // The solution, else the one project, else a small file that names them all. Nothing when Visual Studio has to
     // build it: for C++ in the same solution and for projects in the old format.
@@ -383,8 +405,8 @@ struct Pitstop {
     }
 
     bool ready() {       // says what is missing
-        bool found = locate(); if (mode != "dotnet") visual_studio(); dotnet = find_dotnet(); auto no = [](const char* what) { printf("pitstop: %s\n", what); return false; };
-        if (!found) return no("no CMakeLists.txt and no C# project here. For another build system run `pitstop init`, then fill in .pitstop.conf");
+        bool found = locate(); if (mode != "dotnet" && mode != "scripts") visual_studio(); if (mode != "scripts") dotnet = find_dotnet(); auto no = [](const char* what) { printf("pitstop: %s\n", what); return false; };
+        if (!found) return no("no CMakeLists.txt, no C# project and no Python, JavaScript or Luau here. For another build system run `pitstop init`, then fill in .pitstop.conf");
         if (mode == "cmake") { cmake = find_program("cmake"); ctest = find_program("ctest"); if (cmake.empty() || ctest.empty()) return no("CMake is not installed or not on PATH (https://cmake.org/download)"); }
         if (mode == "dotnet" && dotnet.empty()) return no("the .NET SDK is not installed or not on PATH (https://dotnet.microsoft.com/download)");
         if (again) return no("a test of this project started pitstop on the same project, which would never end");
@@ -403,7 +425,7 @@ struct Pitstop {
     std::function<bool()> enough; double began = 0;
     string now_id() { string s; for (auto& [f, t] : stamps()) s += f + t; return hash_bytes(s).str(); }
     int ahead() {
-        std::error_code ec; if (!locate()) return OK; string a = lower(cfg.get("ahead")); if (a == "off" || (mode == "custom" && a != "on") || (mode == "cmake" ? !fs::exists(build / "build.ninja", ec) : mode == "dotnet" && !fs::exists(home / "net" / "restored", ec))) return OK;
+        std::error_code ec; if (!locate()) return OK; string a = lower(cfg.get("ahead")); if (a == "off" || mode == "scripts" || (mode == "custom" && a != "on") || (mode == "cmake" ? !fs::exists(build / "build.ninja", ec) : mode == "dotnet" && !fs::exists(home / "net" / "restored", ec))) return OK;
         if (mode != "dotnet") visual_studio(); dotnet = find_dotnet(); cmake = find_program("cmake"); if ((mode == "cmake" && cmake.empty()) || (mode == "dotnet" && dotnet.empty())) return OK;
         enough = [this, last = 0.]() mutable { if (now() - last < .1) return false; last = now(); std::error_code e; return fs::exists(home / "stop", e); }; string c;
         for (int k = 0; k < 8; k++) {
@@ -430,8 +452,8 @@ struct Pitstop {
         for (auto& p : v) o += p.string() + std::to_string(fs::file_size(p, ec)) + "." + std::to_string(fs::last_write_time(p, ec).time_since_epoch().count()) + "|"; return hash_bytes(o).str();
     }
     int check_now() {
-        std::map<string, string> before; if (!asan) before = stamps();
-        double t0 = began; string jobs = cfg.get("jobs", std::to_string(std::max(1u, std::thread::hardware_concurrency()))), c; if (int e = build_now(jobs, c)) { note(e, now() - t0, 0, 0); return e; } double t1 = now();
+        std::map<string, string> before; if (!asan) before = stamps(); if (mode == "scripts") return check_scripts(before);
+        double t0 = began; string jobs = cfg.get("jobs", std::to_string(std::max(1u, std::thread::hardware_concurrency()))), c; if (int e = build_now(jobs, c)) { note(e, now() - t0, 0, 0); return e; } size_t scripts = 0; if (!asan) if (int e = script_errors(scripts)) { note(e, now() - t0, 0, 0); return e; } double t1 = now();
 #ifdef _WIN32
         // The AddressSanitizer DLL sits beside the compiler, which is rarely on PATH.
         if (string d = trim(read_file(build / "tools")); asan && !d.empty()) put_env("PATH", fs::path(d).make_preferred().string() + ";" + getenv("PATH"));
@@ -448,13 +470,7 @@ struct Pitstop {
 
         auto did = run_tests(todo, c, jobs); string add, seen; vector<Failure> bad; size_t ran = 0; double busy = 0;
         for (auto* t : todo) { auto& d = did[t->index]; ran += d.total; busy += d.bad.empty() ? 0 : d.secs; for (auto& b : d.bad) bad.push_back(b); }
-        // Failures that were there before: seen while no code differed from a commit.
-        std::map<string, string> old; for (auto& l : split(read_file(build / "failing"), '\n')) if (size_t t = l.rfind('\t'); t != l.npos) old[l.substr(0, t)] = l.substr(t + 1);
-        // Git does not see everything, such as code beside the project or in an ignored folder. So a test that
-        // passed at this very commit and fails now was broken by something since, however clean Git says it is.
-        string keep, commit; if (!bad.empty()) commit = clean_commit();
-        auto last = split(read_file(build / "last"), '\n'); bool here = !commit.empty() && !last.empty() && last[0] == commit; std::set<string> failed(last.begin(), last.end()), first_time;
-        for (auto& b : bad) if (string& o = old[b.name]; o.empty()) { o = commit.empty() || (here && !failed.count(b.name)) ? "new" : commit; first_time.insert(b.name); }
+        std::map<string, string> old; std::set<string> first_time; before_us(bad, old, first_time);
         // A test that fails now and passes a moment later says nothing about the edit. It costs little to find out.
         vector<string> shaky; vector<const Test*> twice; for (auto* t : todo) if (auto& b = did[t->index].bad; !did[t->index].twice && std::any_of(b.begin(), b.end(), [&](auto& x) { return (old[x.name] == "new" || first_time.count(x.name)) && !x.how.starts_with("ran longer") && !x.how.starts_with("Timeout"); })) twice.push_back(t);
         if (!twice.empty() && twice.size() <= 8 && busy < 15 && cfg.get("retry") != "off") {
@@ -466,13 +482,107 @@ struct Pitstop {
         for (auto* t : todo) { auto& d = did[t->index]; if (d.bad.empty() && t->cacheable && std::find(twice.begin(), twice.end(), t) == twice.end()) add += t->key.str() + "\n"; }
         if (!add.empty()) std::ofstream(build / "passed", std::ios::app | std::ios::binary) << add;
         times(todo, did); note(bad.empty() ? OK : TESTS_FAILED, t1 - t0, now() - t1, todo.size());
-        size_t n_old = 0; for (auto& b : bad) { n_old += old[b.name] != "new"; keep += b.name + "\t" + old[b.name] + "\n"; }
-        remember_commit(bad); write_file(build / "failing", keep); only_old = !bad.empty() && n_old == bad.size();
-        std::stable_sort(bad.begin(), bad.end(), [&](auto& a, auto& b) { return (old[a.name] == "new") > (old[b.name] == "new"); });
         string why = !changed.empty() && same == 0 ? "\nall tests ran because " + changed + " changed; if tests do not read it, set `data` in .pitstop.conf" : "";
         if (older && !left.empty()) why += "\nonly with the newest .NET of each project; `pitstop check --all` also runs them with " + left;
         for (auto& n : shaky) why += "\n" + n + " failed once and passed right after. It is unstable: if the edit touches threads, time or order, look at it";
         string rest = same ? ", " + (net.empty() ? std::to_string(same) : plural(same, "project")) + " unchanged" : "", in = net.empty() ? "" : " in " + plural(todo.size(), "project"), spent = " (build " + took + ", tests " + secs(now() - t1) + ")";
+        return conclude(before, bad, old, ran, in, rest, spent, why);
+    }
+    // ---------------------------------------------------------------- Python, JavaScript, TypeScript and Luau
+    vector<Source> script_sources() { vector<Source> v; for (auto& f : sources()) if (is_script(f.lang())) v.push_back(std::move(f)); return v; }
+    static vector<Scripts::Problem> problems_in(const vector<Source>& all_, vector<std::pair<string, int>>* places = nullptr) {
+        vector<const Source*> src; vector<Scripts::Input> in; for (auto& f : all_) { src.push_back(&f); for (auto& i : f.items) if (i.kind == Item::Function) in.push_back({&f, &i, 0, false}); in.push_back({&f, nullptr, 0, false}); } (void)places;
+        Scripts s(src, in, true); std::erase_if(s.problems, [](auto& p) { return Galaxy::copied_in(p.src->rel); }); return s.problems;
+    }
+    // The scripts as they were when the last check was ok, or else at the last commit.
+    vector<Source> earlier(const vector<Source>& all_) {
+        vector<Source> v; auto add = [&](const string& rel, const string& text) { v.emplace_back(); v.back().rel = rel; v.back().path = root / rel; v.back().text = text; v.back().read(); }; auto good = good_stamps(), now_ = stamps(); std::error_code ec; std::set<string> here; for (auto& f : all_) here.insert(f.rel);
+        if (!good.empty()) { for (auto& f : all_) if (auto i = good.find(f.rel); i != good.end()) { if (i->second == now_[f.rel]) v.push_back(f); else add(f.rel, read_file(kept(f.rel))); } for (auto& [f, t] : good) if (!here.count(f) && script_file(f)) add(f, read_file(kept(f))); return v; }
+        string git = "git -C " + quote(root.string()) + " "; auto r = run(git + "status --porcelain --untracked-files=all -- ."); if (r.code) return v; auto top = run(git + "rev-parse --show-prefix"); string prefix = top.code ? "" : trim(top.out); std::set<string> changed, gone;
+        for (auto& l : split(r.out, '\n')) { if (l.size() < 4) continue; string f = l.substr(3); if (size_t a = f.find(" -> "); a != f.npos) { gone.insert(f.substr(0, a)); f = f.substr(a + 4); } if (f.size() > 1 && f[0] == '"') f = f.substr(1, f.size() - 2); if (f.starts_with(prefix)) f = f.substr(prefix.size()); if (l[0] == 'D' || l[1] == 'D') gone.insert(f); else changed.insert(f); }
+        auto old = [&](const string& f) { auto q = run(git + "show " + quote("HEAD:./" + f)); return q.code ? string() : q.out; }; for (auto& f : all_) if (!changed.count(f.rel)) v.push_back(f); else if (string t = old(f.rel); !t.empty()) add(f.rel, t); for (auto& f : gone) if (script_file(f) && !here.count(f)) if (string t = old(f); !t.empty()) add(f, t); return v;
+    }
+    // Mistakes that show without running anything: a name that nobody defines, an import that leads nowhere, a call that
+    // cannot work. What was there before the edit does not stop it.
+    int script_errors(size_t& count) {
+        auto all_ = script_sources(); count = 0; for (auto& f : all_) count += !Galaxy::copied_in(f.rel); if (!count) return OK; string id; for (auto& [f, t] : stamps()) if (is_script(lang_of(f))) id += f + t; for (auto& k : cfg.all("known")) id += k; id = hash_bytes(id + VERSION).str(); if (trim(read_file(build / "scripts.ok")) == id && !all && !full) return OK;
+        double t0 = now(); bool blind = false, certain = false; auto found = problems_in(all_); std::set<string> skip; for (auto& k : cfg.all("known")) for (auto& w : split(k, ' ')) if (!w.empty()) skip.insert(w); std::erase_if(found, [&](auto& p) { size_t a = p.text.find('\''), b = p.text.find('\'', a + 1); return b != p.text.npos && skip.count(p.text.substr(a + 1, b - a - 1)); });
+        std::set<string> known; for (auto& l : split(read_file(build / "known"), '\n')) known.insert(l); auto key = [](const Scripts::Problem& p) { return p.src->rel + "|" + p.key; };
+        if (std::any_of(found.begin(), found.end(), [&](auto& p) { return !known.count(key(p)); })) { auto was = earlier(all_); blind = was.empty(); std::map<string, const string*> files; for (auto& f : all_) files[f.rel] = &f.text; bool same = was.size() == all_.size(); for (auto& f : was) { auto i = files.find(f.rel); same = same && i != files.end() && *i->second == f.text; } for (auto& p : same ? found : problems_in(was)) { known.insert(key(p)); if (!files.count(p.src->rel)) known.insert(p.key); } }       // a file that was moved takes its mistakes along
+        string keep; size_t older = 0; vector<Issue> fresh; before_.clear(); for (auto& p : found) { if (known.count(key(p)) || known.count(p.key)) { keep += key(p) + "\n"; older++; before_.push_back({p.src->rel, p.line, p.text, "", p.help}); continue; } if (blind && p.key != "syntax") keep += key(p) + "\n"; else certain = true; fresh.push_back({p.src->rel, p.line, p.text, "", p.help}); } write_file(build / "known", keep); old_mistakes = older; if (fresh.empty()) { write_file(build / "scripts.ok", id + "\n"); return OK; }
+        std::stable_sort(fresh.begin(), fresh.end(), [](auto& a, auto& b) { return has(a.text, "expected") > has(b.text, "expected"); }); write_file(home / "last.log", rep.show(fresh, 100000)); printf("pitstop: CHECK FAILED, %s (%s)\n%s", plural(fresh.size(), "error").c_str(), secs(now() - (began ? began : t0)).c_str(), rep.show(fresh, full ? 1000 : 8).c_str());
+        if (fresh.size() > 8 && !full) printf("full log: .pitstop/last.log\n"); if (blind && !certain) printf("%s", kBlind); return BUILD_FAILED;
+    }
+    static constexpr const char* kBlind = "There is no earlier state of this project to compare with, so these may be older than your edit. Fix what is yours; from now on only new ones count\n";
+    size_t old_mistakes = 0; vector<Issue> before_;      // what was wrong before the edit
+    // The types of TypeScript, as its own program sees them. It keeps what it found out, so the next look is short. It runs
+    // beside the tests; errors that were there before the edit are not counted.
+    struct Types {
+        struct One { fs::path at; string conf, out; std::unique_ptr<Process> p; double secs = 0; }; vector<One> runs; string id, note; std::thread wait; std::atomic<bool> bad{false}, done{false}; double began = 0, secs = 0; size_t older = 0; bool blind = false; vector<Issue> errors, before; std::set<string> known;
+        ~Types() { if (wait.joinable()) wait.join(); }
+    };
+    static string type_key(const Issue& e) { return e.file + "|" + e.text; }
+    static vector<Issue> type_errors(const string& out, const string& conf) {        // src/cart.ts(8,3): error TS2322: Type ...
+        vector<Issue> v; for (auto& l : split(out, '\n')) { size_t e = l.find(": error TS"); if (e == l.npos && l.starts_with("error TS")) { v.push_back({conf, 1, l.substr(6), "", ""}); continue; } if (e == l.npos) { if (!v.empty() && l.starts_with("  ") && std::count(v.back().help.begin(), v.back().help.end(), '\n') < 3) v.back().help += "    " + clip(trim(l), 200) + "\n"; continue; } size_t a = l.rfind('(', e); if (a == l.npos) continue; string f = slashes(l.substr(0, a)); if (size_t k = f.find("node_modules/"); k != f.npos) f = f.substr(k); v.push_back({f, atoi(l.c_str() + a + 1), l.substr(e + 8), "", ""}); } return v;
+    }
+    string type_program(const fs::path& from, bool vue) const { std::error_code ec; for (fs::path d = fs::absolute(from, ec);; d = d.parent_path()) { for (const char* f : {"vue-tsc/bin/vue-tsc.js", "typescript/bin/tsc"}) if ((vue || f[0] == 't') && fs::is_regular_file(d / "node_modules" / f, ec)) return (d / "node_modules" / f).make_preferred().string(); if (!d.has_parent_path() || d == d.parent_path()) return ""; } }
+    string type_command(const fs::path& conf, const fs::path& keep, bool vue) const { string tsc = type_program(conf.parent_path(), vue), node = find_program("node"); return tsc.empty() || node.empty() ? "" : quote(node) + " " + quote(tsc) + " --noEmit --pretty false --composite false --incremental --tsBuildInfoFile " + quote(keep.string()) + " -p " + quote(conf.string()); }
+    void start_types(Types& t, const vector<Source>& all_) {
+        std::error_code ec; if (cfg.get("types") == "off" || std::none_of(all_.begin(), all_.end(), [](auto& f) { string e = fs::path(f.rel).extension().string(); return e == ".ts" || e == ".tsx" || e == ".mts" || e == ".cts" || e == ".vue"; })) return; bool vue = std::any_of(all_.begin(), all_.end(), [](auto& f) { return f.rel.ends_with(".vue"); });
+        vector<fs::path> conf; std::set<string> dirs; auto settings = [](const fs::path& p) { string s = Scripts::without_comments(read_file(p)), o; for (size_t i = 0; i < s.size(); i++) { if (s[i] == ',') { size_t k = i + 1; while (k < s.size() && isspace((unsigned char)s[k])) k++; if (k < s.size() && (s[k] == '}' || s[k] == ']')) continue; } o += s[i]; } return Json::parse(o); };
+        auto add = [&](const fs::path& p) { Json j = settings(p); bool empty_ = j["files"].type == Json::Arr && j["files"].items.empty() && j["include"].type != Json::Arr; if (!empty_) conf.push_back(p); for (auto& x : j["references"].items) { fs::path q = (p.parent_path() / x["path"].text).lexically_normal(); if (fs::is_directory(q, ec)) q /= "tsconfig.json"; if (fs::is_regular_file(q, ec) && std::find(conf.begin(), conf.end(), q) == conf.end()) conf.push_back(q); } };
+        if (fs::exists(root / "tsconfig.json", ec)) add(root / "tsconfig.json"); else { for (auto& f : all_) for (string d = f.rel; d.find('/') != d.npos;) { d = d.substr(0, d.rfind('/')); dirs.insert(d); } for (auto& d : dirs) if (conf.size() < 12 && fs::exists(root / d / "tsconfig.json", ec)) add(root / d / "tsconfig.json"); } if (conf.empty()) return;
+        string id(VERSION); walk(root, [&](const fs::path& p) { string e = lower(p.extension().string()); if (e != ".json" && e != ".vue" && !script_file(p) && !p.filename().string().ends_with(".d.ts") && e != ".yaml" && e != ".lock") return; id += rep.rel(p.string()) + std::to_string(fs::file_size(p, ec)) + "." + std::to_string(fs::last_write_time(p, ec).time_since_epoch().count()); }); t.id = hash_bytes(id).str(); if (!all && !full && trim(read_file(build / "types.ok")) == t.id) return;
+        t.began = now(); for (size_t k = 0; k < conf.size(); k++) { string c = type_command(conf[k], build / ("types" + std::to_string(k) + ".tsbuildinfo"), vue); if (c.empty()) { t.note = type_program(conf[k].parent_path(), vue).empty() ? "the types were not checked, because TypeScript is not installed here" : ""; continue; } t.runs.push_back({conf[k], rep.rel(conf[k].string()), "", std::make_unique<Process>(c, root, true)}); } if (t.runs.empty()) return;
+        for (auto& l : split(read_file(build / "types.known"), '\n')) t.known.insert(l); t.wait = std::thread([&t, this] { for (auto& r : t.runs) { for (int ms = 1;; ms = std::min(ms * 2, 30)) { if (r.p->read()) ms = 1; if (r.p->ended(ms)) break; if (r.p->age() > 600) { r.p->stop(); break; } } for (int k = 0; k < 20 && r.p->read(); k++) {} r.out = r.p->text(); for (auto& e : type_errors(r.out, r.conf)) if (!t.known.count(type_key(e)) && fs::exists(build / "types.known")) t.bad = true; } t.secs = now() - t.began; t.done = true; });
+    }
+    // Waits for it. The errors that are new are in t.errors.
+    void end_types(Types& t, const vector<Source>& all_) {
+        if (t.runs.empty()) return; t.wait.join(); std::error_code ec; vector<Issue> found; std::set<string> once; for (auto& r : t.runs) { log += r.out + "\n"; for (auto& e : type_errors(r.out, r.conf)) if (once.insert(type_key(e) + std::to_string(e.line)).second) found.push_back(e); } bool first = !fs::exists(build / "types.known", ec);
+        if (first && !found.empty()) {       // never looked before: which of them did the last commit have?
+            auto was = earlier(all_); std::map<string, string> text; for (auto& f : was) text[f.rel] = f.text; bool same = was.size() == all_.size(); for (auto& f : all_) same = same && text.count(f.rel) && text[f.rel] == f.text;
+            if (same) for (auto& e : found) t.known.insert(type_key(e)); else if (!was.empty()) { fs::path there = build / "was"; fs::remove_all(there, ec); for (auto& f : was) write_file(there / f.rel, f.text); walk(root, [&](const fs::path& p) { string f = p.filename().string(); if (f.ends_with(".d.ts") || (f.ends_with(".json") && !f.starts_with("package-lock"))) write_file(there / rep.rel(p.string()), read_file(p)); }); for (auto& r : t.runs) { string c = type_command(there / r.conf, build / "was.tsbuildinfo", false); if (c.empty()) continue; auto q = run(c, there, 600); for (auto& e : type_errors(q.out, r.conf)) t.known.insert(type_key(e)); } fs::remove_all(there, ec); fs::remove(build / "was.tsbuildinfo", ec); } else t.blind = true;
+        }
+        string keep; for (auto& e : found) if (t.known.count(type_key(e))) { keep += type_key(e) + "\n"; t.older++; t.before.push_back(e); } else { t.errors.push_back(e); if (t.blind) keep += type_key(e) + "\n"; } write_file(build / "types.known", keep); if (t.errors.empty()) write_file(build / "types.ok", t.id + "\n");
+    }
+    // test = ... in .pitstop.conf: a command of the project itself. It runs when any code changed and counts as one test.
+    Outcome commands(const vector<string>& told, double limit) {
+        Outcome o; o.found = true; std::map<string, string> ok; for (auto& l : split(read_file(build / "commands"), '\n')) if (size_t t = l.rfind('\t'); t != l.npos) ok[l.substr(0, t)] = l.substr(t + 1); string id = now_id(), keep;
+        for (auto& c : told) { if (!all && ok[c] == id) { o.same++; keep += c + "\t" + id + "\n"; continue; } auto r = run(c, root, limit); o.log += "$ " + c + "\n" + r.out + "\n"; o.ran++; if (r.code) o.bad.push_back({c, r.late ? "ran longer than " + std::to_string((int)limit) + " seconds" : "failed (exit code " + std::to_string(r.code) + ")", Reporter::tail(r.out, 16)}); else keep += c + "\t" + id + "\n"; } write_file(build / "commands", keep); return o;
+    }
+    int check_scripts(const std::map<string, string>& before) {
+        double t0 = began; size_t count = 0; if (int e = script_errors(count)) { note(e, now() - t0, 0, 0); return e; } double t1 = now(); string took = secs(t1 - t0), older = old_mistakes ? "\n" + plural(old_mistakes, "mistake") + " from before this edit " + (old_mistakes == 1 ? "is" : "are") + " not counted" + (full ? ":\n" + trim(rep.show(before_, 1000)) : ". `pitstop check --full` lists " + string(old_mistakes == 1 ? "it" : "them")) : "";
+        auto all_ = script_sources(); double limit = cfg.get("timeout").empty() ? 900 : atof(cfg.get("timeout").c_str()); Types types; log.clear(); start_types(types, all_); auto suite = [&] { return PythonTests(root, build, all_, limit, cfg.get("pytest")); }; auto py = suite(); auto told = cfg.all("test"); Outcome o = told.empty() ? py.run_(cfg.get("python"), all) : commands(told, limit);
+        ScriptTests js(root, build, all_, limit, &types.bad); js.skip = skip_dir; Outcome q = told.empty() ? js.run_(all) : Outcome{}; end_types(types, all_);
+        if (!types.errors.empty()) { write_file(home / "last.log", rep.show(types.errors, 100000)); note(BUILD_FAILED, now() - t0, 0, 0); printf("pitstop: CHECK FAILED, %s in the types (%s)\n%s", plural(types.errors.size(), "error").c_str(), secs(now() - t0).c_str(), rep.show(types.errors, full ? 1000 : 8).c_str()); if (types.errors.size() > 8 && !full) printf("full log: .pitstop/last.log\n"); if (types.blind) printf("%s", kBlind); return BUILD_FAILED; }
+        if (!types.note.empty()) older += "\n" + types.note; if (types.older) older += "\n" + plural(types.older, "type error") + " from before this edit " + (types.older == 1 ? "is" : "are") + " not counted" + (full ? ":\n" + trim(rep.show(types.before, 1000)) : ""); if (types.secs > 0) took += ", types " + secs(types.secs); { bool had = o.found && o.trouble.empty(); if (q.found) { if (!q.trouble.empty() && had) older += "\nand " + q.trouble; else if (!o.trouble.empty() && q.trouble.empty()) { older += "\nand " + o.trouble; o.trouble.clear(); } else if (o.trouble.empty()) o.trouble = q.trouble; } o.found = o.found || q.found; o.ran += q.ran; o.same += q.same; o.bad.insert(o.bad.end(), q.bad.begin(), q.bad.end()); o.times.insert(o.times.end(), q.times.begin(), q.times.end()); o.log += q.log; } log += o.log; write_file(home / "last.log", log); auto python = [](const string& n) { return lang_of(n.substr(0, n.find("::"))) == Lang::Python; };
+        if (!o.trouble.empty()) { note(OK, t1 - t0, 0, 0); printf("pitstop: no mistakes in the code (%s), but no test ran: %s%s\n", took.c_str(), o.trouble.c_str(), older.c_str()); return NOT_SET_UP; }
+        if (!o.found || (!o.ran && !o.same && o.bad.empty())) { remember(before, {}); note(OK, t1 - t0, 0, 0); printf("pitstop: ok, no mistakes in %s (%s), but this project has no tests, so nothing ran. Add a test for what you changed and it will run from now on%s\n", plural(count, "file").c_str(), took.c_str(), older.c_str()); return OK; }
+        if (!o.ran && o.bad.empty()) { remember_commit({}); write_file(build / "failing", ""); remember(before, {}); note(OK, t1 - t0, 0, 0); printf("pitstop: ok, %s unchanged since %s passed (%s)%s\n", plural(o.same, "test").c_str(), o.same == 1 ? "it" : "they", secs(now() - t0).c_str(), older.c_str()); return OK; }
+        vector<Failure> bad; for (auto& b : o.bad) bad.push_back({b.name, b.how, b.text}); std::map<string, string> old; std::set<string> first_time; before_us(bad, old, first_time); double busy = now() - t1; vector<string> shaky, twice; for (auto& b : bad) if ((old[b.name] == "new" || first_time.count(b.name)) && !b.how.starts_with("ran longer") && has(b.name, "::")) twice.push_back(b.name);
+        if (!twice.empty() && twice.size() <= 5 && busy < 20 && cfg.get("retry") != "off") {      // when more of them fail at once, chance had nothing to do with it
+            vector<string> py_, js_; for (auto& n : twice) (python(n) ? py_ : js_).push_back(n); std::set<string> still; if (!py_.empty()) { auto p2 = suite(); for (auto& b : p2.run_(cfg.get("python"), false, &py_).bad) still.insert(b.name); } if (!js_.empty()) { auto r2 = js.run_(false, &js_); for (auto& b : r2.bad) still.insert(b.name); if (!r2.trouble.empty()) still.insert(js_.begin(), js_.end()); } auto drop = [&](const string& n) { std::erase_if(bad, [&](auto& b) { return b.name == n; }); }; for (auto& n : twice) if (!still.count(n)) { shaky.push_back(n); drop(n); }
+            // It fails alone. Does it need the tests before it, which did not run this time?
+            std::set<string> files; for (auto& n : still) if (python(n)) files.insert(py.file_of(n)); for (auto& f : files) { auto p3 = suite(); auto every = p3.all_of_loaded(f); if (every.size() > 400 || every.size() <= (size_t)std::count_if(still.begin(), still.end(), [&](auto& n) { return py.file_of(n) == f; }) || o.ran >= o.ran + o.same) continue; auto whole = p3.run_(cfg.get("python"), false, &every); std::set<string> left; for (auto& b : whole.bad) left.insert(b.name); bool any = false; for (auto& n : still) if (py.file_of(n) == f && !left.count(n)) { drop(n); any = true; } if (any) { auto p4 = suite(); p4.run_whole(f); } }
+        }
+        std::map<string, string> t; for (auto& l : split(read_file(home / "times"), '\n')) if (size_t p = l.rfind('\t'); p != l.npos) t[l.substr(0, p)] = l.substr(p + 1); char b[32]; for (auto& [s, n] : o.times) { snprintf(b, 32, "%.3f", s); t[n] = b; } string s; for (auto& [n, v] : t) s += n + "\t" + v + "\n"; write_file(home / "times", s);
+        note(bad.empty() ? OK : TESTS_FAILED, t1 - t0, now() - t1, o.ran); string why; for (auto& n : shaky) why += "\n" + n + " failed once and passed right after. It is unstable: if the edit touches threads, time or order, look at it";
+        return conclude(before, bad, old, o.ran, "", o.same ? ", " + std::to_string(o.same) + " unchanged" : "", " (check " + took + ", tests " + secs(now() - t1) + ")", why + older);
+    }
+    // old: for each test that fails, "new" or the commit at which it already did.
+    void before_us(const vector<Failure>& bad, std::map<string, string>& old, std::set<string>& first_time) {
+        // Failures that were there before: seen while no code differed from a commit.
+        for (auto& l : split(read_file(build / "failing"), '\n')) if (size_t t = l.rfind('\t'); t != l.npos) old[l.substr(0, t)] = l.substr(t + 1);
+        // Git does not see everything, such as code beside the project or in an ignored folder. So a test that
+        // passed at this very commit and fails now was broken by something since, however clean Git says it is.
+        string commit; if (!bad.empty()) commit = clean_commit();
+        auto last = split(read_file(build / "last"), '\n'); bool here = !commit.empty() && !last.empty() && last[0] == commit; std::set<string> failed(last.begin(), last.end());
+        for (auto& b : bad) if (string& o = old[b.name]; o.empty()) { o = commit.empty() || (here && !failed.count(b.name)) ? "new" : commit; first_time.insert(b.name); }
+    }
+    int conclude(const std::map<string, string>& before, vector<Failure>& bad, std::map<string, string>& old, size_t ran, const string& in, const string& rest, const string& spent, const string& why) {
+        string keep; size_t n_old = 0; for (auto& b : bad) { n_old += old[b.name] != "new"; keep += b.name + "\t" + old[b.name] + "\n"; }
+        remember_commit(bad); write_file(build / "failing", keep); only_old = !bad.empty() && n_old == bad.size();
+        std::stable_sort(bad.begin(), bad.end(), [&](auto& a, auto& b) { return (old[a.name] == "new") > (old[b.name] == "new"); });
         if (bad.empty()) { if (!asan) remember(before, bad); printf("pitstop: ok, %s passed%s%s%s%s\n", plural(ran, "test").c_str(), in.c_str(), rest.c_str(), spent.c_str(), why.c_str()); return OK; }
         auto facts = [](const string& out) {      // the lines that name a test or a place in the code
             string o; size_t n = 0; for (auto& l : split(out, '\n')) { bool keep = has(l, "[  FAILED  ]") || has(l, ":line "); for (size_t i = 1; !keep && n < 300 && i + 1 < l.size(); i++) keep = (l[i] == ':' || l[i] == '(') && isdigit((unsigned char)l[i + 1]) && isalpha((unsigned char)l[i - 1]); if (keep && n++ < 2000) o += clip(l, 300) + "\n"; } return o; };
@@ -498,7 +608,7 @@ struct Pitstop {
             int best = -1; const Galaxy::Reach* by = nullptr; auto see = [&](int i) { for (auto* r : {&sure, &wide}) if (int s = r->steps[(size_t)i]; s >= 0 && (best < 0 || s < by->steps[(size_t)best])) { best = i; by = r; break; } };
             for (auto& key : g.broken(b.name, b.text)) if (auto i = at.find(key); i != at.end()) see(i->second); else for (size_t k = 0; k < g.fns.size(); k++) if (g.files[(size_t)g.fns[k].file].path == key) see((int)k);      // only the file is known
             if (best < 0) continue; steps[b.name] = by->steps[(size_t)best] + 1; vector<string> names; for (int i = best; i >= 0; i = by->from[(size_t)i]) names.insert(names.begin(), g.fns[(size_t)i].name);
-            if (names.size() < 3) continue; string w; for (size_t i = 0; i < names.size(); i++) { if (names.size() > 7 && i == 3) { w += " -> ... " + std::to_string(names.size() - 6) + " more ..."; i = names.size() - 3; } w += (w.empty() ? "" : " -> ") + names[i]; } way[b.name] = w;
+            if (names.size() < 3) continue; string w; for (size_t i = 0; i < names.size(); i++) { if (names.size() > 7 && i == 3) { w += " -> ... " + std::to_string(names.size() - 6) + " more ..."; i = names.size() - 3; } size_t c = names[i].rfind(" > "); w += (w.empty() ? "" : " -> ") + (c == string::npos ? names[i] : names[i].substr(c + 3)); } way[b.name] = w;
         }
         std::stable_sort(bad.begin(), bad.end(), [&](auto& a, auto& b) { auto k = [&](auto& x) { return std::pair(old[x.name] != "new", steps.count(x.name) ? steps[x.name] : 10000); }; return k(a) < k(b); }); return way;
     }
@@ -506,6 +616,7 @@ struct Pitstop {
     // Built anew with the project's own settings, all tests on it, and a look at the files themselves.
     int release() {
         if (!ready()) return NOT_SET_UP; Lock lock(home / "lock"); double t0 = now(); string jobs = cfg.get("jobs", std::to_string(std::max(1u, std::thread::hardware_concurrency()))), c, own = cfg.get("release"); std::error_code ec; build = home / "release"; Result r; fs::path out = mode == "dotnet" ? home / "net-release" : build; auto begun = fs::file_time_type::clock::now();
+        if (mode == "scripts" && own.empty()) { printf("pitstop: which command makes what customers get? Write it into .pitstop.conf as `release = ...`, such as `release = npm run build`, and the files they get as `ships = ...`. If they get the scripts as they are, `pitstop check --all` is the last look before publishing\n"); return NOT_SET_UP; }
         if (mode == "custom" && own.empty()) { own = cfg.get("build"); bool got = false; for (size_t p = own.find("Debug"); p != own.npos; p = own.find("Debug", p + 7)) { own.replace(p, 5, "Release"); got = true; } if (!got) { printf("pitstop: which command builds the version for customers? Write it into .pitstop.conf as `release = ...`, and the files they get as `ships = ...`\n"); return NOT_SET_UP; } }
         if (mode == "cmake") {
             string src = (root / cfg.get("source", ".")).lexically_normal().string(); while (src.size() > 3 && (src.back() == '/' || src.back() == '\\')) src.pop_back(); bool ninja = has(read_file(home / "build" / "CMakeCache.txt"), "CMAKE_GENERATOR:INTERNAL=Ninja") || (!fs::exists(home / "build") && !kWindows && !find_program("ninja").empty());
@@ -585,7 +696,7 @@ struct Pitstop {
         struct D { size_t files = 0, lines = 0; }; std::map<string, D> dirs; vector<std::pair<size_t, string>> big; size_t files = 0, lines = 0; string mains, targets; int nm = 0, nt = 0;
         walk(root, [&](const fs::path& p) {
             string e = lower(p.extension().string()), r = rep.rel(p.string());
-            bool code = std::set<string>{".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".cs", ".cppm", ".ixx"}.count(e);
+            bool code = std::set<string>{".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".cs", ".cppm", ".ixx"}.count(e) || script_file(p);
             if (p.filename() == "CMakeLists.txt") {
                 string s = read_file(p);
                 for (const char* w : {"add_executable(", "add_library("}) for (size_t i = s.find(w); i != s.npos; i = s.find(w, i + 1)) {
@@ -596,7 +707,7 @@ struct Pitstop {
             if (!code) return;
             string s = read_file(p); size_t n = (size_t)std::count(s.begin(), s.end(), '\n'); files++; lines += n;
             size_t a = r.find('/'), b = a == r.npos ? a : r.find('/', a + 1); auto& d = dirs[a == r.npos ? "." : r.substr(0, b == r.npos ? a : b)]; d.files++; d.lines += n; big.push_back({n, r});
-            if ((has(s, "int main(") || has(s, "WinMain(")) && !has(lower(r), "test") && nm++ < 8) mains += "  " + r + "\n";
+            if ((has(s, "int main(") || has(s, "WinMain(") || (lang_of(p) == Lang::Python && (has(s, "__name__ == \"__main__\"") || has(s, "__name__ == '__main__'")))) && !has(lower(r), "test") && nm++ < 8) mains += "  " + r + "\n";
         });
         std::sort(big.rbegin(), big.rend()); vector<std::pair<size_t, string>> ds; for (auto& [k, d] : dirs) ds.push_back({d.lines, k}); std::sort(ds.rbegin(), ds.rend());
         string o = plural(files, "source file") + ", " + plural(lines, "line") + "\n\nWhere the code is\n";
@@ -609,7 +720,7 @@ struct Pitstop {
     string map_file(const string& f) {
         fs::path p = f; std::error_code ec; if (!fs::is_regular_file(p, ec)) p = root / f;
         if (!fs::is_regular_file(p, ec)) return "pitstop: no file " + f + "\n";
-        string s = read_file(p); Outline o(string_view(s).substr(s.starts_with("\xef\xbb\xbf") ? 3 : 0), is_sharp(p)); string out = rep.rel(fs::absolute(p).lexically_normal().string()) + ": " + plural((size_t)o.lines, "line") + "\n"; size_t n = 0, most = full ? 100000 : 300;
+        Source o; o.path = p; o.rel = rep.rel(fs::absolute(p).lexically_normal().string()); o.load(); string out = o.rel + ": " + plural(o.starts.size(), "line") + "\n"; size_t n = 0, most = full ? 100000 : 300;
         for (auto& i : o.items) { if (i.kind == Item::Other) continue; if (n++ < most) out += range(i) + string(1 + i.depth * 2, ' ') + Outline::show(i) + "\n"; }
         if (n > most) out += "  + " + std::to_string(n - most) + " more, shown by --full\n";
         return n ? out : out + "  nothing found to list\n";
@@ -631,7 +742,7 @@ struct Pitstop {
             }
             if (!n) return;
             string r = rep.rel(p.string()); total += n; uses.push_back({n, r + ": " + where + (shown > 6 ? ", ..." : "")});
-            Outline o(string_view(s).substr(s.starts_with("\xef\xbb\xbf") ? 3 : 0), is_sharp(p));
+            Source o; o.path = p; o.rel = r; o.text = s; o.read();
             for (auto& i : o.items) {
                 if (i.name != last && !i.name.ends_with("::" + last)) continue;
                 if (last != want && !i.name.ends_with(want)) { string outer = want.substr(0, c - 1); bool in = false; for (auto& q : o.items) in = in || (q.kind == Item::Type && q.line <= i.line && q.end >= i.end && (q.name == outer || outer.ends_with("::" + q.name))); if (!in) continue; }
@@ -676,8 +787,11 @@ struct Pitstop {
             if (string rough = roughly(last); defs.empty() && decls.empty()) for (auto& f : all_) for (auto& i : f.items) if (i.kind != Item::Other && roughly(Source::last(i.name)) == rough && (outer.empty() || roughly(f.owner(i)) == roughly(outer))) (i.kind == Item::Declaration ? decls : defs).push_back({&f, &i});
         };
         vector<std::pair<vector<std::pair<const Source*, const Item*>>, vector<std::pair<const Source*, const Item*>>>> found(names.size()); bool every = !names.empty();
-        for (size_t i = 0; i < names.size() && every; i++) { find_(names[i], found[i].first, found[i].second); every = !found[i].first.empty() || !found[i].second.empty(); }
-        if (!every) return show_text(all_, want);
+        for (size_t i = 0; i < names.size(); i++) { find_(names[i], found[i].first, found[i].second); every = every && (!found[i].first.empty() || !found[i].second.empty()); }
+        if (!every) {
+            out = show_text(all_, want); vector<string> have, not_; for (size_t i = 0; i < names.size(); i++) (found[i].first.empty() && found[i].second.empty() ? not_ : have).push_back(names[i]); if (have.size() < not_.size() || names.size() > 6 || !out.starts_with("pitstop: nothing here")) return out;
+            string l, rest; for (auto& n : not_) l += (l.empty() ? "" : " or ") + n; for (auto& n : have) rest += (rest.empty() ? "" : " ") + n; return "pitstop: nothing here is called " + l + "\n" + show(rest);       // some of the names do exist
+        }
         Galaxy g(all_); std::map<string, int> at; for (size_t i = 0; i < g.fns.size(); i++) at[g.at((int)i) + " " + g.fns[i].name] = (int)i;
         for (size_t i = 0; i < names.size(); i++) out += (i ? "\n----------\n" : "") + show_one(all_, g, at, names[i], found[i].first, found[i].second, names.size() > 1);
         return out;
@@ -731,7 +845,8 @@ struct Pitstop {
     int rename(const string& from, const string& to) {
         auto good = [](const string& n) { return !n.empty() && !isdigit((unsigned char)n[0]) && std::all_of(n.begin(), n.end(), name_char); };
         if (!good(from) || !good(to) || from == to) { printf("pitstop: rename needs two different names, such as `pitstop rename old_name new_name`\n"); return NOT_SET_UP; }
-        auto all_ = sources(true); std::map<string, string> owners; size_t places = 0, files = 0, texts = 0; string taken, text_at;
+        auto all_ = sources(true); std::map<string, string> owners; size_t places = 0, files = 0, texts = 0; string taken, text_at; std::set<Lang> in;
+        for (auto& f : all_) for (auto& i : f.items) if (Source::last(i.name) == from || i.name == from) in.insert(is_script(f.lang()) ? f.lang() : Lang::Cpp); if (!in.empty()) std::erase_if(all_, [&](auto& f) { return !in.count(is_script(f.lang()) ? f.lang() : Lang::Cpp); });        // the same word in another language is another thing
         for (auto& f : all_) {
             for (auto& i : f.items) if (Source::last(i.name) == from && i.kind != Item::Other) { string o = f.owner(i); if (o != from) owners.insert({o, f.rel + ":" + std::to_string(i.line) + "  " + Outline::show(i)}); else owners.insert({"", f.rel + ":" + std::to_string(i.line)}); }
             for (auto& i : f.items) if (i.name == from && i.kind == Item::Other) owners.insert({"", f.rel + ":" + std::to_string(i.line)});
@@ -824,9 +939,10 @@ struct Pitstop {
         if (!dir.empty()) fs::current_path(dir, ec);
         string who = j["conversation_id"].text + j["session_id"].text + j["agent_id"].text;
         if (ev == "pretooluse" || ev == "beforetool") {
-            string to, cmd = instead_of(j["tool_input"]["command"].text, to); if (cmd.empty()) return OK;
+            bool script = false; string to, cmd = instead_of(j["tool_input"]["command"].text, to, &script); if (cmd.empty()) return OK;
             if (!to.empty()) fs::current_path(to, ec);
-            if (ec || !locate()) return OK;
+            if (ec || !locate() || script != (mode == "scripts")) return OK;
+            if (script) { string t = Json::parse(read_file(root / "package.json"))["scripts"]["test"].text; for (const char* w : {"lint", "prettier", "biome", "standard", "xo"}) if (has(t, w)) return OK; }        // that one looks at more than Pitstop does
             Json input = j["tool_input"]; field(input, "command", Json::Str).text = cmd;
             printf("{\"hookSpecificOutput\":{\"hookEventName\":%s,\"%s\":%s}}\n", escape(j["hook_event_name"].text).c_str(), ev == "beforetool" ? "tool_input" : "updatedInput", to_text(input).c_str()); return OK;
         }
@@ -875,10 +991,11 @@ struct Pitstop {
         }
         // Short on purpose. Agents know how to fix errors and write tests; they cannot know that this program exists.
         // Everything else is said by pitstop itself, at the moment it matters.
-        bool cpp = mode != "dotnet"; string a = string("<!-- pitstop:start -->\nAfter editing ") + (cpp ? mode == "custom" ? "code" : "C++ code" : "C# code") + ", run `pitstop` instead of the " + (cpp ? "compiler" : "build") + " or the tests. The work is done when it prints `ok`.\n\n"
+        bool scripts = mode == "scripts", cpp = mode != "dotnet"; string lang = mode == "custom" ? "code" : cpp ? "C++ code" : "C# code"; if (scripts) { std::set<string> in; walk(root, [&](const fs::path& p) { if (!script_file(p)) return; Lang l = lang_of(p); string e = lower(p.extension().string()); in.insert(l == Lang::Python ? "Python" : l == Lang::Luau ? "Luau" : has(e, "ts") ? "TypeScript" : "JavaScript"); }); lang = in.size() == 1 ? *in.begin() + " code" : "code"; }
+        string a = "<!-- pitstop:start -->\nAfter editing " + lang + ", run `pitstop` instead of the " + (scripts ? "tests" : cpp ? "compiler or the tests" : "build or the tests") + ". The work is done when it prints `ok`.\n\n"
             "- `pitstop show <name>` prints a function, all that depends on it and the tests that reach it. It takes several names, and text from the screen or a log. `pitstop map <file>` lists a file.\n"
             "- `pitstop rename <old> <new>` changes a name everywhere and checks the result.\n" + (mode == "cmake" ? "- `pitstop check --asan` also finds memory bugs.\n" : "") +
-            "- `pitstop release` checks the version that customers get. Run it before publishing.\n- A bug fix comes with a test that fails without it. Never weaken a test to make it pass.\n<!-- pitstop:end -->\n";
+            (scripts ? "" : "- `pitstop release` checks the version that customers get. Run it before publishing.\n") + "- A bug fix comes with a test that fails without it. Never weaken a test to make it pass.\n<!-- pitstop:end -->\n";
         string s = read_file(root / "AGENTS.md"); size_t b = s.find(kStart), e = s.find(kEnd);
         if (b != s.npos && e != s.npos) s.replace(b, e + strlen(kEnd) + (s[e + strlen(kEnd)] == '\n') - b, a); else s += (s.empty() ? "" : "\n") + a;
         write_file(root / "AGENTS.md", s); printf("pitstop: wrote the instructions for coding agents to AGENTS.md\n");
@@ -904,8 +1021,8 @@ int main(int argc, char** argv) {
         else if (cmd == "rename" && to.empty() && a[0] != '-') to = a;
         else if (cmd == "show" && a[0] != '-') what += " " + a;
         else {
-            printf("pitstop %s: tells a coding agent whether its C++ or C# edit is good\n\n"
-                "  pitstop                 build, then run only the tests the edit reached\n  pitstop check --asan    the same, looking for memory bugs (C++ with CMake)\n"
+            printf("pitstop %s: tells a coding agent whether its edit is good, in C++, C#, Python, JavaScript, TypeScript and Roblox Lua\n\n"
+                "  pitstop                 look for mistakes, build, and run only the tests the edit reached\n  pitstop check --asan    the same, looking for memory bugs (C++ with CMake)\n"
                 "  pitstop check --all     build and run everything again\n  pitstop check --full    print every error\n"
                 "  pitstop release         build the version that customers get, test it, and look at the files they receive\n"
                 "  pitstop show <name>     a function, all that depends on it, and the tests that reach it; also finds text, such as an error message\n  pitstop find <name>     where something is defined and used\n"

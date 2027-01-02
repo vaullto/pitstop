@@ -4,7 +4,7 @@
 
 <h1>Pitstop</h1>
 
-<p><b>One command that tells a coding agent whether its C++ or C# edit is good.</b></p>
+<p><b>One command that tells a coding agent whether its edit is good.</b></p>
 
 <p>
 <a href="#install">Install</a> &nbsp;·&nbsp;
@@ -18,6 +18,9 @@
 <p>
 <img src="https://img.shields.io/badge/C%2B%2B-CMake%20%C2%B7%20Visual%20Studio-3b82f6?style=flat-square&labelColor=1b2130" alt="C++ with CMake or Visual Studio">
 <img src="https://img.shields.io/badge/C%23-.NET%208%20and%20newer-8b5cf6?style=flat-square&labelColor=1b2130" alt="C# with .NET 8 and newer">
+<img src="https://img.shields.io/badge/Python-pytest%20%C2%B7%20unittest-0d9488?style=flat-square&labelColor=1b2130" alt="Python with pytest or unittest">
+<img src="https://img.shields.io/badge/JavaScript%20%C2%B7%20TypeScript-Vitest%20%C2%B7%20Jest%20%C2%B7%20Mocha%20%C2%B7%20Node-ca8a04?style=flat-square&labelColor=1b2130" alt="JavaScript and TypeScript with Vitest, Jest, Mocha or Node's own tests">
+<img src="https://img.shields.io/badge/Roblox-Luau%20%C2%B7%20Rojo-e11d48?style=flat-square&labelColor=1b2130" alt="Roblox with Luau and Rojo">
 <img src="https://img.shields.io/badge/runs%20on-Windows%20%C2%B7%20Linux-64748b?style=flat-square&labelColor=1b2130" alt="Runs on Windows and Linux">
 <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-d97706?style=flat-square&labelColor=1b2130" alt="MIT license"></a>
 </p>
@@ -77,7 +80,7 @@ From then on the agent runs `pitstop` after each edit. [INSTALL.md](INSTALL.md) 
 
 ### Runs less
 
-It compares each finished test program with the one that last passed. A comment, or a function the test never calls, leaves the program the same, so the test is skipped.
+It knows what each test depends on: the finished program in C++ and C#, the functions it ran in Python, the code it can reach in JavaScript. A comment, or a function the test never calls, changes none of that, so the test is skipped.
 
 An edit starts the build in the background while the agent still thinks. One long Google Test program runs in several parts at once.
 
@@ -87,6 +90,8 @@ An edit starts the build in the background while the agent still thinks. One lon
 ### Says more
 
 Under each error stands what would be right: the real declaration, the nearest member of the class, the header that is missing.
+
+Python, JavaScript and Luau have no compiler that finds mistakes. Pitstop finds them itself: a name that does not exist, a wrong import, a function that the other file does not have.
 
 Under each broken test stands the edit that broke it, and the calls between the two. What was broken before is marked, and a test that fails only once is called unstable.
 
@@ -130,7 +135,7 @@ A live map of the code opens beside the chat in the ChatGPT and Claude apps. It 
 </tr>
 </table>
 
-It is one file, needs nothing beyond the compiler you already have, and changes nothing in your code. What it builds goes to a folder of its own, `.pitstop`, which ignores itself in Git.
+It is one file. Once it is built, it needs nothing beyond the tools of your project, and it changes nothing in your code. What it builds goes to a folder of its own, `.pitstop`, which ignores itself in Git.
 
 ### What the agent reads
 
@@ -149,6 +154,16 @@ pitstop: BUILD FAILED, 1 error (0.8s)
 src/desk.cpp:12: error: 'class Cart' has no member named 'totl'
     > return cart.totl();
     Cart has double total() const  (src/cart.h:7)
+```
+
+The same without a compiler, here in Python:
+
+```
+$ pitstop
+pitstop: CHECK FAILED, 1 error (0.0s)
+shop/cart.py:14: 'prise' is not defined
+    > return rounded(sum(prise(a, c) for _, a, c in self.lines))
+    the nearest name here is price  (line 1)
 ```
 
 A broken test, and how the edit got there:
@@ -183,7 +198,7 @@ Alone, it tells you how the project is doing. In the ChatGPT app, type `/` and c
 
 | Command | What it does |
 |---|---|
-| `pitstop` | Builds, then runs the tests the edit reached |
+| `pitstop` | Builds or looks for mistakes, then runs the tests the edit reached |
 | `pitstop show <names or text>` | Functions with all that depends on them, or the code behind a message |
 | `pitstop rename <old> <new>` | Changes a name everywhere, checks, and undoes it if that fails |
 | `pitstop release` | Builds the version for customers, tests it, and looks at the files they get |
@@ -238,9 +253,19 @@ starts = dist/App.exe                  # opened for 5 seconds to see that it doe
 
 **Speed.** The chart above shows [Abseil](https://github.com/abseil/abseil-cpp) (C++, 307,000 lines, 359 tests) and [Polly](https://github.com/App-vNext/Polly) (C#, 107,000 lines, 3,109 tests), without changing them, on a two-core Linux machine. Abseil was linked with `lld` when Pitstop built it, and with the usual linker otherwise. `dotnet test` runs Polly's tests with two versions of .NET, Pitstop with the newest unless you say `--all`. For the newest alone, `dotnet test` takes 40 to 44 seconds.
 
+Python and JavaScript need no build. On the same machine:
+
+| | Every test | Nothing changed |
+|---|---|---|
+| [Click](https://github.com/pallets/click) (Python, 2,699 tests) | 6.3 s | 0.1 s |
+| [Express](https://github.com/expressjs/express) (JavaScript, 1,317 tests) | 4.1 s | 0.1 s |
+| [React Hook Form](https://github.com/react-hook-form/react-hook-form) (TypeScript, 2,625 tests) | 35.7 s | 0.3 s |
+
+How much an edit leaves out depends on the project. After a random edit, Axios left out half of its tests. In the three above, most random edits reach the core that nearly every test goes through, and then nearly every test runs.
+
 **Reading.** When a test of Abseil fails, the agent reads 1,600 characters instead of 25,000 (median of 10 bugs).
 
-**Never skipping a test it should run.** We broke Abseil on purpose in 10 places and Polly in 8, one after the other, and compared with a run of every test. Pitstop reported each test that had to fail: 16 in Abseil and 95 in Polly.
+**Never skipping a test it should run.** We broke Abseil on purpose in 10 places and Polly in 8, one after the other, and compared with a run of every test. Pitstop reported each test that had to fail: 16 in Abseil and 95 in Polly. In the other languages a program picked the places at random: 35 in Python (Click, Rich) and 70 in JavaScript and TypeScript (Express, Axios, React Hook Form). Pitstop and the run of every test agreed each time.
 
 **Knowing who calls what.** `show` and the map read the text of the code, without a compiler, so a project of 15,000 functions takes less than half a second. To see what that costs in truth, we compared every call with what a real compiler says:
 
@@ -250,8 +275,16 @@ starts = dist/App.exe                  # opened for 5 seconds to see that it doe
 | Dear ImGui (C++) | 98.4% | 98.3% |
 | Fuse (C#, 8,758 functions) | 97.9% | 99.7% |
 | Polly (C#, a library of overloads) | 87.6%, and 4.3% as "perhaps" | 94.8% |
+| React Hook Form (TypeScript) | 99.9% | 99.8% |
+| Express (JavaScript) | 99.9% | 99.8% |
 
-`tests/selftest.cmake` repeats 148 cases on small projects: a broken shared library, a changed data file, a test that hangs, a program started by a test, an agent that stops too early, and so on.
+For JavaScript, TypeScript was the judge, and only of what it can follow itself. In seven projects Pitstop knows 98.8% to 99.9% of those calls, and 92.7% to 100% of its claims are confirmed. In Roblox code the judge was luau-lsp: Pitstop knows 94.9% to 100% of the calls in four libraries.
+
+Python seldom says what type a value has, so there we recorded every call while the tests ran. Pitstop knew 91% of them in Rich, 88% in Requests, 83% in Click, and 47% in Flask, where the framework makes most of the calls. Which tests run does not depend on that, but on what each test ran the last time.
+
+**Finding mistakes without a compiler.** In 16 well-known projects, 4,354 files together, Pitstop reports 15 mistakes. Seven are real, such as two calls in [NevermoreEngine](https://github.com/Quenty/NevermoreEngine) of functions that do not exist. The other eight are in templates that hold `{{name}}` in place of a name.
+
+`tests/selftest.cmake` repeats 181 cases on small projects: a broken shared library, a changed data file, a test that hangs, a program started by a test, an agent that stops too early, and so on.
 
 <details>
 <summary><b>Abseil on a Windows laptop</b></summary>
@@ -277,17 +310,26 @@ Ryzen 5 240, 6 cores, Visual C++ 14.52, Pitstop 0.3. One of Abseil's tests fails
 |---|---|---|
 | C++ with CMake | Ninja, or Visual Studio's own generator when a project insists on it | everything CTest knows |
 | C# and other .NET, SDK projects | `dotnet build`, into `.pitstop`, so a running copy of your program is never in the way | xUnit, NUnit, MSTest and TUnit projects |
+| Python 3.8 and newer | nothing to build | pytest and unittest, one test at a time |
+| JavaScript and TypeScript, also JSX, Vue and Svelte | nothing to build; the project's own TypeScript checks the types | Vitest, Jest, Mocha and `node --test`, one file at a time. Any other `npm test` runs as a whole |
+| Roblox, with the scripts in files | nothing to build | a command that you name in `.pitstop.conf` |
 | Visual Studio solutions in C++, old .NET projects, anything else | the command you name in `.pitstop.conf` | the programs and test libraries you name there |
 
 **On Windows**, Visual Studio or its Build Tools with "Desktop development with C++" is enough for C++, and the .NET SDK for C#. Pitstop finds the compiler, CMake and Ninja by itself, so no special command prompt is needed.
 
 **For C#**, tests run with the newest .NET that a project is built for; `--all` adds the others. Code analyzers run only when they could stop the build. `analyzers = off` leaves even those to `pitstop release`, which can save most of the time.
 
+**For Python**, tests run with the virtual environment in the project folder, or else with the Python on the PATH.
+
+**For JavaScript**, run `npm install` first, as the tests need it anyway. In an Electron program, `show` and the map follow `ipcRenderer.invoke` to the `ipcMain.handle` that answers it.
+
+**For Roblox**, the scripts must be files on the computer, as with [Rojo](https://rojo.space). Pitstop does not see scripts that exist only inside Roblox Studio. It follows `require` through the Rojo project, and a `RemoteEvent` from `FireServer` to `OnServerEvent`.
+
 **On Linux**, when `mold` or `lld` is installed, Pitstop links with it. One test program of Abseil takes 11 seconds to link without `lld` and 0.1 seconds with it. `ccache` is used when it is there.
 
 ## Settings
 
-None are needed for a CMake project that uses CTest, or for a C# project.
+None are needed for a CMake project that uses CTest, for C#, Python, JavaScript or Roblox.
 
 <details>
 <summary><b>All settings, and projects with a build command of their own</b></summary>
@@ -304,6 +346,11 @@ data = tests/data             # the files that tests read, also outside the proj
 always = network_*            # tests that run every time
 optimize = 2                  # C++: when the tests themselves are slow (default 0: fastest to build)
 analyzers = off               # C#: leave code analyzers to `pitstop release`
+python = C:/Python312/python.exe      # which Python runs the tests
+pytest = -p no:django         # passed to pytest
+types = off                   # TypeScript: do not check the types
+test = lune run tests         # runs this instead of the tests that Pitstop finds; repeat for more
+known = myGlobal otherGlobal  # names that exist when the program runs, though no file defines them
 timeout = 120                 # seconds before a stuck test counts as failed
 jobs = 4                      # how many things to do at once (default: one per processor thread)
 ahead = off                   # do not build in the background after an edit
@@ -341,11 +388,13 @@ An agent that only answered a question, or a test that failed before the edits, 
 
 ## Limits
 
-- It runs tests; it does not write them. Without tests it only tells you that the code compiles.
+- It runs tests; it does not write them. Without tests it only tells you that the code compiles, or in Python, JavaScript and Luau that it sees no mistake.
+- Code in Python, JavaScript and Luau can do things that nobody can read from it: names made up while it runs, plugins, `eval`. Pitstop reports a mistake only when it is sure, so it does not find them all. Mistakes that were there before the edit are counted, not blamed on it.
 - `show` and `rename` read the text of the code, they do not compile it. `rename` refuses when the new name is in use or when two things share the old one, and the build and the tests are its proof. It does not change strings and comments, but says where the name is still mentioned. If a class of a library calls your function by its name, mark it `override`, so that the compiler notices a rename.
 - By default, a change to any file that is not code runs every test, since a test might read it. That covers the project and the folders beside it that its code comes from. Set `data` to narrow it, or to name data kept anywhere else.
 - A test that depends on the network, a running server or game, the clock or an environment variable can change its result while the program stays the same. List such tests under `always`.
-- Editing a function that every test uses runs every test. C# tests are skipped or run by project, not one by one.
+- Editing a function that every test uses runs every test. C# tests are skipped or run by project and JavaScript tests by file, not one by one.
+- In a project that CMake, .NET or a command of its own builds, scripts are searched for mistakes too, but their tests do not run. Run `pitstop` in the folder with their `package.json` or `pyproject.toml` for that.
 - A C# library made for several versions of .NET is built for all of them in every check, because an edit can break just one. That is why the edit in Polly's core above takes so long.
 - `pitstop release` finds what shows in the files. It cannot know whether a protected program still does everything right; the tests and `starts` are there for that.
 

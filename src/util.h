@@ -77,7 +77,7 @@ inline string trim(string_view s) {
 inline bool has(string_view s, string_view w) { return s.find(w) != s.npos; }
 inline string lower(string s) { for (char& c : s) c = (char)tolower((unsigned char)c); return s; }
 inline string slashes(string s) { std::replace(s.begin(), s.end(), '\\', '/'); return s; }
-inline string clip(string s, size_t n) { return s.size() <= n ? s : s.substr(0, n) + "..."; }
+inline string clip(string s, size_t n) { if (s.size() <= n) return s; while (n && ((unsigned char)s[n] & 0xc0) == 0x80) n--; return s.substr(0, n) + "..."; }      // never in the middle of a letter
 
 // '*' matches anything, slashes included.
 inline bool glob(string_view p, string_view s) {
@@ -190,9 +190,10 @@ public:
         return clean;
     }
 };
-inline Result run(const string& cmd, const fs::path& dir = {}, double limit = 0, const std::function<bool()>& enough = {}) {
-    Process p(cmd, dir, limit > 0 || enough); bool asked = false; if (!p.ok()) return {127, "cannot start: " + cmd}; Result r;
-    for (int ms = 1;; ms = std::min(ms * 2, 50)) { if (p.read()) ms = 1; if (p.ended(ms)) break; if (limit > 0 && p.age() > limit) { p.read(); p.stop(); r.late = true; break; } if (!asked && enough && enough()) { asked = true; p.interrupt(); } }
+// enough: asked while it runs; true ends it as Ctrl+C does.  patience: how long it may take for that before it is stopped.
+inline Result run(const string& cmd, const fs::path& dir = {}, double limit = 0, const std::function<bool()>& enough = {}, double patience = 1e9) {
+    Process p(cmd, dir, limit > 0 || enough); bool asked = false; double since = 0; if (!p.ok()) return {127, "cannot start: " + cmd}; Result r;
+    for (int ms = 1;; ms = std::min(ms * 2, 50)) { if (p.read()) ms = 1; if (p.ended(ms)) break; if (limit > 0 && p.age() > limit) { p.read(); p.stop(); r.late = true; break; } if (!asked && enough && enough()) { asked = true; since = p.age(); p.interrupt(); } if (asked && p.age() - since > patience) { p.read(); p.stop(); break; } }
     for (int k = 0; k < 20 && p.read(); k++) {}      // the last words
     r.code = r.late ? 124 : p.code(); r.out = p.text(); r.secs = p.age(); return r;
 }

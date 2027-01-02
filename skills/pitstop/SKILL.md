@@ -1,6 +1,6 @@
 ---
 name: pitstop
-description: Works on C++ and C# code with the pitstop command, from finding the code to the last check. Use it when the person types /pitstop or asks to work with Pitstop.
+description: Works on C++, C#, Python, JavaScript, TypeScript and Roblox Lua code with the pitstop command, from finding the code to the last check. Use it when the person types /pitstop or asks to work with Pitstop.
 allowed-tools: Bash(pitstop) Bash(pitstop *) PowerShell(pitstop) PowerShell(pitstop *)
 ---
 
@@ -14,7 +14,7 @@ Do the task with `pitstop` from beginning to end. It answers in a few lines what
 6. **A bug** first gets a test that fails because of it. Never weaken a test to make it pass.
 7. **Finish** when the last `pitstop` printed `ok`. Tell the person in plain words what you changed and what was checked. If something still fails, say so.
 
-Before a version goes to customers, run `pitstop release` and fix every PROBLEM it names. When checks are slow, `pitstop slow` says why.
+Before a version of a C++ or C# program goes to customers, run `pitstop release` and fix every PROBLEM it names. When checks are slow, `pitstop slow` says why.
 
 Where the project cannot be built, such as a Windows program in a cloud workspace, `show`, `find` and `map` still work. Say plainly that the check has not run.
 
