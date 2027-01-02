@@ -1,14 +1,14 @@
 // The project as a map that people can look at: every file, every function, and which function calls which.
-// Read from the text alone. A call is left out when its name could mean several functions, so a line that is
-// drawn can be trusted more than a line that is missing.
+// Read from the text alone. What is certain is drawn as a line; where a call could mean several functions, or the
+// type behind it is not known, it is kept apart as a guess.
 #pragma once
 #include "agents.h"
-#include "explore.h"
+#include "links.h"
 
 struct Galaxy {
     struct File { string path; int lines = 0; bool test = false; vector<string> exts; };                     // db/log.h and db/log.cc are one file here
     struct Fn { string name; int file, ext, line, lines; bool test; Hash text; string key; };
-    vector<File> files; vector<Fn> fns; vector<std::pair<int, int>> calls;
+    vector<File> files; vector<Fn> fns; vector<std::pair<int, int>> calls, maybe;
 
     static bool is_test(const string& rel) { string l = lower(rel); size_t a = l.rfind('/'); string f = a == l.npos ? l : l.substr(a + 1); return has("/" + l, "/test/") || has("/" + l, "/tests/") || has("/" + l, "/unittests/") || f.starts_with("test") || has(f, "_test") || has(f, "test.") || has(f, "tests.") || has(f, "_unittest") || has(f, "-test"); }
     // TEST(Cart, Total) is called Cart.Total, TEST_CASE("adds up") is called adds up.
@@ -21,85 +21,45 @@ struct Galaxy {
     // Libraries that were copied in are not what anybody here is working on.
     static bool copied_in(const string& rel) { string l = "/" + lower(rel); for (const char* d : {"/third_party/", "/thirdparty/", "/third-party/", "/3rdparty/", "/3rd_party/", "/external/", "/externals/", "/extern/", "/vendor/", "/vendored/", "/deps/", "/_deps/", "/vcpkg/", "/vcpkg_installed/", "/packages/"}) if (has(l, d)) return true; return false; }
     explicit Galaxy(const vector<Source>& all) {
-        vector<const Source*> src; for (auto& f : all) if (!copied_in(f.rel)) src.push_back(&f);
-        if (src.empty()) for (auto& f : all) src.push_back(&f);
-        struct Known { int fn; string owner; const Source* f; bool local, test; }; std::unordered_map<string, vector<Known>> named; std::map<string, int> at; std::unordered_map<string, int> twins; vector<std::pair<const Source*, const Item*>> where; vector<string> owners;
-        std::unordered_map<string, std::set<string>> parents;       // a class may call what the classes it derives from define
-        for (auto* s : src) {
-            auto& f = *s; for (auto& i : f.items) if (i.kind == Item::Type) if (size_t c = i.text.find(" : "); c != i.text.npos) for (size_t a = c + 3, n = i.text.size(); a < n;) { if (!name_char(i.text[a])) { a++; continue; } size_t b = a; while (a < n && name_char(i.text[a])) a++; parents[Source::last(i.name)].insert(i.text.substr(b, a - b)); }
-            fs::path p = f.rel; string ext = p.extension().string(), stem = f.rel.substr(0, f.rel.size() - ext.size()); auto [it, fresh] = at.insert({stem, (int)files.size()}); if (fresh) files.push_back({stem, 0, is_test(f.rel), {}});
-            auto& file = files[it->second]; file.lines += (int)f.starts.size(); file.exts.push_back(ext);
-            for (auto& i : f.items) {
-                if (i.kind != Item::Function || i.name.empty()) continue;
-                string t = test_name(i), last = Source::last(i.name), owner = t.empty() ? f.owner(i) : ""; if (t.empty() && (last.empty() || (!name_char(last[0]) && last[0] != '~'))) continue;
-                string name = !t.empty() ? t : owner.empty() ? last : owner + "::" + last, key = stem + "|" + name; int n = twins[key]++;
-                size_t b = f.starts[i.line - 1], e = i.end < (int)f.starts.size() ? f.starts[i.end] : f.text.size();
-                if (t.empty()) named[last].push_back({(int)fns.size(), owner, &f, owner.empty() && i.text.starts_with("static "), file.test});
-                fns.push_back({name, it->second, (int)file.exts.size() - 1, i.line, i.end - i.line + 1, !t.empty(), hash_bytes(string_view(f.text).substr(b, e - b)), key + (n ? "#" + std::to_string(n) : "")}); where.push_back({&f, &i}); owners.push_back(t.empty() ? owner : t.substr(0, t.find('.')));      // TEST_F(CartTest, Total) can use what CartTest has
-            }
-        }
-        // What the variables of a file are: in "DB* db_;" db_ is a DB. Then db_->Put() can only mean a few things.
-        std::set<string> classes; for (auto& o : owners) classes.insert(o); for (auto& [c, p] : parents) classes.insert(c); classes.erase("");
-        std::unordered_map<string, std::set<string>> children; for (auto& [c, ps] : parents) for (auto& p : ps) children[p].insert(c);
-        auto related = [](auto& tree, const string& from) { std::set<string> r; vector<string> todo = {from}; while (!todo.empty()) { string c = todo.back(); todo.pop_back(); if (auto i = tree.find(c); i != tree.end()) for (auto& n : i->second) if (n != from && r.insert(n).second) todo.push_back(n); } return r; };
-        std::map<string, std::unordered_map<string, std::set<string>>> vars;
+        vector<const Source*> src; for (auto& f : all) if (!copied_in(f.rel) && !is_markup(f.rel)) src.push_back(&f);
+        if (src.empty()) for (auto& f : all) if (!is_markup(f.rel)) src.push_back(&f);
+        std::map<string, int> at; std::unordered_map<string, int> twins; vector<Links::Input> in; vector<int> file_of;
         for (auto* f : src) {
-            const string& c = f->code; auto& v = vars[f->rel.substr(0, f->rel.size() - fs::path(f->rel).extension().string().size())]; string was; size_t was_end = 0;
-            for (size_t i = 0; i < c.size();) {
-                if (!name_char(c[i])) { i++; continue; } size_t a = i; while (i < c.size() && name_char(c[i])) i++; string w = c.substr(a, i - a); if (w == "const" && !was.empty()) continue;
-                if (!was.empty() && a > was_end && a - was_end < 8) { bool gap = true; for (size_t k = was_end; k < a; k++) gap = gap && strchr(" *&>\n", c[k]); size_t q = i; while (q < c.size() && c[q] == ' ') q++; if (gap && q < c.size() && strchr(";,=)({[:", c[q])) v[w].insert(was); }
-                was = classes.count(w) ? w : ""; was_end = i;
+            string ext = fs::path(f->rel).extension().string(), stem = f->rel.substr(0, f->rel.size() - ext.size()); auto [it, fresh] = at.insert({stem, (int)files.size()}); if (fresh) files.push_back({stem, 0, is_test(f->rel), {}});
+            auto& file = files[it->second]; file.lines += (int)f->starts.size(); file.exts.push_back(ext); file_of.push_back(it->second); const char* dot = f->sharp() ? "." : "::";
+            for (auto& i : f->items) {
+                if (i.kind != Item::Function || i.name.empty()) continue;
+                string t = f->sharp() ? "" : test_name(i), last = Source::last(i.name), owner = t.empty() ? f->owner(i) : ""; if (t.empty() && (last.empty() || (!name_char(last[0]) && last[0] != '~'))) continue;
+                string name = !t.empty() ? t : owner.empty() ? last : owner + dot + last, key = stem + "|" + name; int n = twins[key]++;
+                size_t b = f->starts[i.line - 1], e = i.end < (int)f->starts.size() ? f->starts[i.end] : f->text.size(); bool test = !t.empty() || i.test;
+                fns.push_back({name, it->second, (int)file.exts.size() - 1, i.line, i.end - i.line + 1, test, hash_bytes(string_view(f->text).substr(b, e - b)), key + (n ? "#" + std::to_string(n) : "")});
+                in.push_back({f, &i, it->second, file.test || test});
             }
         }
-        // Names that containers and streams of the standard library have too: after a dot they are probably theirs.
-        static const std::set<string> theirs = {"size", "data", "empty", "clear", "begin", "end", "find", "count", "insert", "erase", "push_back", "pop_back", "emplace_back", "front", "back", "at", "get", "reset", "release", "str", "c_str", "append", "substr", "resize", "reserve", "swap", "open", "close", "read", "write", "lock", "unlock", "wait", "load", "store", "first", "second", "value", "length", "push", "pop", "top", "join", "detach", "emplace", "compare", "assign", "contains", "flush", "what", "good", "fail", "capacity", "notify_one", "notify_all"};
-        static const std::set<string> words = {"if", "for", "while", "switch", "return", "sizeof", "catch", "new", "delete", "throw", "else", "do", "case", "defined", "assert", "decltype", "alignof", "static_cast", "reinterpret_cast", "const_cast", "dynamic_cast"};
-        for (size_t me = 0; me < fns.size(); me++) {
-            auto& [f, item] = where[me]; const string& c = f->code; size_t i = f->starts[item->line - 1], e = item->end < (int)f->starts.size() ? f->starts[item->end] : c.size(); std::set<int> seen; const string& own = owners[me];
-            size_t open = c.find('{', i); if (open < e) i = open;
-            while (i < e) {
-                if (!name_char(c[i])) { i++; continue; }
-                size_t a = i; while (i < e && name_char(c[i])) i++;
-                if (isdigit((unsigned char)c[a])) continue;
-                string w = c.substr(a, i - a); auto it = named.find(w); if (it == named.end() || words.count(w)) continue;
-                size_t q = i; while (q < e && c[q] == ' ') q++;
-                if (q < e && c[q] == '<') { int d = 0; size_t z = q; for (; z < e && z < q + 120; z++) { if (c[z] == '<') d++; else if (c[z] == '>' && --d == 0) { q = z + 1; break; } else if (c[z] == ';' || c[z] == '{') break; } }
-                bool call = q < e && c[q] == '(', member = a && (c[a - 1] == '.' || (c[a - 1] == '>' && a > 1 && c[a - 2] == '-')), self = member && a > 5 && c.compare(a - 6, 6, "this->") == 0, scoped = a > 1 && c[a - 1] == ':' && c[a - 2] == ':';
-                string type; if (member && !self) { size_t z = a - (c[a - 1] == '.' ? 1 : 2), y = z; while (y && name_char(c[y - 1])) y--; auto& v = vars[files[fns[me].file].path]; if (auto t = v.find(c.substr(y, z - y)); y < z && t != v.end() && t->second.size() == 1) type = *t->second.begin(); }
-                if (!type.empty()) {        // its own function, or the one it inherits, and those that replace it in derived classes
-                    auto up = related(parents, type), down = related(children, type); std::set<int> to; const Known* mine = nullptr; bool tests = files[fns[me].file].test;
-                    for (auto& k : it->second) if (k.owner == type || (!mine && up.count(k.owner))) mine = &k;
-                    if (mine) to.insert(mine->fn);
-                    for (auto& k : it->second) {
-                        if (to.size() > 3 || !down.count(k.owner) || (k.test && !(tests && k.f == f))) continue;
-                        bool twin = false; for (int t : to) twin = twin || fns[t].name == fns[k.fn].name;
-                        if (!twin) to.insert(k.fn);
-                    }
-                    for (int t : to) if (t != (int)me && seen.insert(t).second) calls.push_back({(int)me, t});
-                    continue;
-                }
-                if (member && !self && theirs.count(w)) continue;
-                string outer; if (scoped) { size_t z = a - 2, y = z; while (y && name_char(c[y - 1])) y--; outer = c.substr(y, z - y); if (outer == "std") continue; }
-                vector<const Known*> can; for (auto& k : it->second) if (!(k.local && k.f != f) && !(k.test && !files[fns[me].file].test)) can.push_back(&k);
-                auto keep = [&](auto ok) { vector<const Known*> v; for (auto* k : can) if (ok(*k)) v.push_back(k); if (!v.empty()) can = v; return !v.empty(); };
-                if (!call) { if (member || can.size() != 1 || !can[0]->owner.empty() || w.size() < 5) continue; }      // passed on by name, as a callback
-                // Slice input(text) makes a variable, it does not call a function called input
-                size_t z = a; while (z && (c[z - 1] == ' ' || c[z - 1] == '\n')) z--; if (call && !member && !scoped && z && z < a && name_char(c[z - 1])) { size_t y = z; while (y && name_char(c[y - 1])) y--; static const std::set<string> before = {"return", "else", "do", "case", "throw", "co_return", "co_await", "co_yield", "and", "or", "not", "new", "in"}; if (!before.count(c.substr(y, z - y))) continue; }
-                if (call && !member && !scoped && z == a && z && c[z - 1] == '>') continue;
-                if (scoped && !outer.empty()) { if (!keep([&](auto& k) { return k.owner == outer; }) && !keep([](auto& k) { return k.owner.empty(); })) continue; }
-                else if (member && !self) { if (!keep([](auto& k) { return !k.owner.empty(); })) continue; }
-                else if (!(!own.empty() && keep([&](auto& k) { return k.owner == own; })) && !keep([](auto& k) { return k.owner.empty(); })) { auto up = related(parents, own), down = related(children, own); if (!keep([&](auto& k) { return k.owner == w || up.count(k.owner); }) && !keep([&](auto& k) { return down.count(k.owner) && !k.test; })) continue; }
-                auto one = [&] { for (auto* k : can) if (k->owner != can[0]->owner || fns[k->fn].file != fns[can[0]->fn].file) return false; return !can.empty(); };
-                if (!one()) keep([&](auto& k) { return fns[k.fn].file == fns[me].file; });
-                if (!one()) continue;
-                if (int to = can[0]->fn; to != (int)me && seen.insert(to).second) calls.push_back({(int)me, to});
-            }
-        }
+        Links links(src, file_of, in);
+        for (int a = 0; a < (int)fns.size(); a++) { for (int b : links.sure[a]) calls.push_back({a, b}); for (int b : links.maybe[a]) if (std::find(links.sure[a].begin(), links.sure[a].end(), b) == links.sure[a].end()) maybe.push_back({a, b}); }
+    }
+    // Who calls each function. wide: also the calls that are only probable.
+    vector<vector<int>> callers(bool wide = false) const { vector<vector<int>> by(fns.size()); for (auto* v : {&calls, &maybe}) if (v == &calls || wide) for (auto& [a, b] : *v) by[(size_t)b].push_back(a); return by; }
+    // Everything that depends on these functions, step by step. steps: 0 for themselves, -1 for what they never reach.
+    struct Reach { vector<int> steps, from; };
+    static Reach reach(const vector<vector<int>>& by, const vector<int>& start) {
+        Reach r{vector<int>(by.size(), -1), vector<int>(by.size(), -1)}; vector<int> todo; for (int i : start) if (r.steps[(size_t)i] < 0) { r.steps[(size_t)i] = 0; todo.push_back(i); }
+        for (size_t k = 0; k < todo.size(); k++) for (int a : by[(size_t)todo[k]]) if (r.steps[(size_t)a] < 0) { r.steps[(size_t)a] = r.steps[(size_t)todo[k]] + 1; r.from[(size_t)a] = todo[k]; todo.push_back(a); }
+        return r;
+    }
+    string at(int i) const { auto& f = fns[(size_t)i]; return files[(size_t)f.file].path + files[(size_t)f.file].exts[(size_t)f.ext] + ":" + std::to_string(f.line); }
+    // The function that holds this line.
+    int around(const string& rel, int line) const { int r = -1; for (size_t i = 0; i < fns.size(); i++) { auto& f = fns[i]; if (f.line <= line && line < f.line + f.lines && files[(size_t)f.file].path + files[(size_t)f.file].exts[(size_t)f.ext] == rel && (r < 0 || f.line >= fns[(size_t)r].line)) r = (int)i; } return r; }
+    // The test on the map for a name that a test program printed: Cart.Total, or Shop.Tests.CartTests.Total(count: 3)
+    int test(const string& name) const {
+        string n = name.substr(0, name.find('(')), two = n; if (size_t d = n.rfind('.'); d != n.npos && d) if (size_t c = n.rfind('.', d - 1); c != n.npos) two = n.substr(c + 1); int r = -1;
+        for (size_t i = 0; i < fns.size(); i++) if (fns[i].test && (fns[i].name == n || fns[i].name == name)) return (int)i; else if (fns[i].test && fns[i].name == two) r = (int)i; return r;
     }
     string json() const {
         string o = "\"files\":["; for (auto& f : files) { o += (o.back() == '[' ? "[" : ",[") + escape(f.path) + "," + std::to_string(f.lines) + "," + (f.test ? "1" : "0"); for (auto& e : f.exts) o += "," + escape(e); o += "]"; }
         o += "],\"fns\":["; for (auto& f : fns) o += (o.back() == '[' ? "[" : ",[") + escape(f.name) + "," + std::to_string(f.file) + "," + std::to_string(f.ext) + "," + std::to_string(f.line) + "," + std::to_string(f.lines) + "," + (f.test ? "1]" : "0]");
-        o += "],\"calls\":["; for (auto& [a, b] : calls) o += (o.back() == '[' ? "" : ",") + std::to_string(a) + "," + std::to_string(b);
+        for (auto* v : {&calls, &maybe}) { o += v == &calls ? "],\"calls\":[" : "],\"maybe\":["; for (auto& [a, b] : *v) o += (o.back() == '[' ? "" : ",") + std::to_string(a) + "," + std::to_string(b); }
         return o + "]";
     }
     // The same map apart from line numbers: then a page needs only those.
@@ -108,8 +68,8 @@ struct Galaxy {
     std::set<string> broken(const string& test, const string& out) const {
         std::set<string> r; std::map<string, const Fn*> tests; for (auto& f : fns) if (f.test) tests[f.name] = &f;
         for (auto& l : split(out, '\n')) if (size_t p = l.find("[  FAILED  ] "); p != l.npos) { string n = l.substr(p + 13); n = n.substr(0, n.find_first_of(" ,(")); if (auto i = tests.find(n); i != tests.end()) r.insert(i->second->key); }
-        if (auto i = tests.find(test); r.empty() && i != tests.end()) r.insert(i->second->key);
-        if (r.empty()) for (auto& l : split(slashes(out), '\n')) for (auto& f : fns) { if (!files[f.file].test && !f.test) continue; string at = files[f.file].path + files[f.file].exts[f.ext]; size_t p = l.find(at); if (p == l.npos) { at = at.substr(at.rfind('/') + 1); p = l.find(at); if (p == l.npos || (p && l[p - 1] != '/')) continue; } p += at.size(); if (p + 1 < l.size() && (l[p] == ':' || l[p] == '(')) { int n = atoi(l.c_str() + p + 1); if (n >= f.line && n < f.line + f.lines) r.insert(f.key); } }
+        if (int i = r.empty() ? this->test(test) : -1; i >= 0) return {fns[(size_t)i].key};
+        if (r.empty()) for (auto& l : split(slashes(out), '\n')) for (auto& f : fns) { if (!files[f.file].test && !f.test) continue; string at = files[f.file].path + files[f.file].exts[f.ext]; size_t p = l.find(at); if (p == l.npos) { at = at.substr(at.rfind('/') + 1); p = l.find(at); if (p == l.npos || (p && l[p - 1] != '/')) continue; } p += at.size(); if (p + 1 < l.size() && (l[p] == ':' || l[p] == '(')) { int n = atoi(l.c_str() + p + (l.compare(p, 6, ":line ") == 0 ? 6 : 1)); if (n >= f.line && n < f.line + f.lines) r.insert(f.key); } }
         if (r.empty()) { string t = lower(fs::path(slashes(test)).stem().string()); for (auto& f : files) if (lower(f.path.substr(f.path.rfind('/') + 1)) == t) r.insert(f.path); }
         return r;
     }
@@ -118,7 +78,7 @@ struct Galaxy {
 // Written by check and show while somebody watches, one line for each step. Nobody watching: no file, no cost.
 inline void tell(const fs::path& home, const string& line) { std::error_code ec; auto n = fs::file_size(home / "live", ec); if (!ec && n < 4000000) std::ofstream(home / "live", std::ios::app | std::ios::binary) << line << "\n"; }
 
-inline fs::path user_dir(const char* name) { const char* h = getenv(kWindows ? "USERPROFILE" : "HOME"); return h ? fs::path(h) / name : fs::path(); }
+inline fs::path user_dir(const char* name) { string h = user_folder(); return h.empty() ? fs::path() : fs::path(h) / name; }
 inline fs::path recent_file() { const char* l = getenv("LOCALAPPDATA"); return (kWindows && l ? fs::path(l) / "Pitstop" : user_dir(".cache/pitstop")) / "recent"; }
 // Which project the person is working in, for a map opened without naming one. Kept only once the plugin is installed.
 inline void note_project(const fs::path& root) { std::error_code ec; auto f = recent_file(); if (fs::exists(f.parent_path(), ec) && trim(read_file(f)) != root.string()) write_file(f, root.string() + "\n"); }

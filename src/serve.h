@@ -1,4 +1,4 @@
-// The live map beside the chat. ChatGPT starts `pitstop serve`, shows the page it hands over, and the page keeps
+// The live map beside the chat. ChatGPT or Claude starts `pitstop serve`, shows the page it hands over, and the page keeps
 // one question open: what happened since? The answer leaves the moment a file changes or a check ends.
 // Included by main.cpp after the check, which it asks where a project begins and what its code is.
 #pragma once
@@ -57,7 +57,7 @@ struct Watch {
         string s = read_file(t.home / "live"); size_t end = s.rfind('\n'); if (end == s.npos || end < live_at) return; string fresh = s.substr(live_at, end - live_at); live_at = end + 1;
         for (auto& l : split(fresh, '\n')) {
             Json j = Json::parse(l); string c = j["check"].text;
-            if (string w = j["look"].text; !w.empty()) { string last = Source::last(w); const Galaxy::Fn* f = nullptr; for (auto& x : g->fns) if (x.name == w || x.name.ends_with("::" + w)) { f = &x; break; } if (!f) for (auto& x : g->fns) if (Source::last(x.name) == last) { f = &x; break; } if (f) happened("{\"look\":[" + escape(f->key) + "]}"); continue; }
+            if (string w = j["look"].text; !w.empty()) { string last = Source::last(w); const Galaxy::Fn* f = nullptr; for (auto& x : g->fns) if (x.name == w || x.name.ends_with("::" + w) || x.name.ends_with("." + w)) { f = &x; break; } if (size_t d = last.rfind('.'); d != last.npos) last = last.substr(d + 1); if (!f) for (auto& x : g->fns) { string n = Source::last(x.name); if (size_t d = n.rfind('.'); d != n.npos && !x.test) n = n.substr(d + 1); if (n == last) { f = &x; break; } } if (f) happened("{\"look\":[" + escape(f->key) + "]}"); continue; }
             if (c == "ok") { edited.clear(); broken.clear(); }
             if (c == "bad") {
                 std::set<string> fresh_; size_t n = 0; for (auto& x : j["tests"].items) if (x["old"].text != "1") { n++; auto b = g->broken(x["test"].text, x["out"].text); fresh_.insert(b.begin(), b.end()); }
@@ -114,13 +114,13 @@ class Serve {
         if (m == "initialize") result(id, "{\"protocolVersion\":" + escape(p["protocolVersion"].text.empty() ? "2025-11-25" : p["protocolVersion"].text) + ",\"capabilities\":{\"tools\":{},\"resources\":{},\"extensions\":{\"io.modelcontextprotocol/ui\":{}}},\"serverInfo\":{\"name\":\"pitstop\",\"title\":\"Pitstop\",\"version\":" + escape(VERSION) + "}}");
         else if (m == "ping") result(id, "{}");
         else if (m == "tools/list") result(id, "{\"tools\":["
-            "{\"name\":\"open_galaxy\",\"title\":\"Code galaxy\",\"description\":\"Shows the person a live map of a C++ project beside the chat: every function is a star, and the map flies to each edit and to each test that breaks. Use it when they ask to see the map or the galaxy.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"project\":{\"type\":\"string\",\"description\":\"Absolute path of the project folder\"}}},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false,\"destructiveHint\":false},\"_meta\":{" + ui + "},\"openai/ui\":{\"entrypoints\":[{\"type\":\"thread\"}]}}},"
+            "{\"name\":\"open_galaxy\",\"title\":\"Code galaxy\",\"description\":\"Shows the person a live map of a C++ or C# project beside the chat: every function is a star, and the map flies to each edit and to each test that breaks. Use it when they ask to see the map or the galaxy.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"project\":{\"type\":\"string\",\"description\":\"Absolute path of the project folder\"}}},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false,\"destructiveHint\":false},\"_meta\":{" + ui + "},\"openai/ui\":{\"entrypoints\":[{\"type\":\"thread\"}]}}},"
             "{\"name\":\"view_galaxy\",\"title\":\"Code galaxy\",\"description\":\"Opens a .galaxy file\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"file\":{\"type\":\"object\",\"properties\":{\"name\":{\"type\":\"string\"},\"resourceUri\":{\"type\":\"string\"}},\"required\":[\"name\",\"resourceUri\"]}},\"required\":[\"file\"]},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false,\"destructiveHint\":false},\"_meta\":{" + ui + app + ",\"openai/ui\":{\"entrypoints\":[{\"type\":\"file\",\"extensions\":[\".galaxy\"]}]}}},"
             "{\"name\":\"galaxy_state\",\"title\":\"Galaxy state\",\"description\":\"What the open map shows\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"project\":{\"type\":\"string\"},\"rev\":{\"type\":\"string\"},\"seq\":{\"type\":\"integer\"},\"wait\":{\"type\":\"number\"}}},\"annotations\":{\"readOnlyHint\":true,\"openWorldHint\":false,\"destructiveHint\":false},\"_meta\":{\"ui\":{\"visibility\":[\"app\"]}}}]}");
         else if (m == "resources/list") result(id, "{\"resources\":[{\"uri\":" + escape(uri()) + ",\"name\":\"galaxy\",\"title\":\"Code galaxy\",\"mimeType\":\"text/html;profile=mcp-app\"}]}");
         else if (m == "resources/templates/list") result(id, "{\"resourceTemplates\":[]}");
         else if (m == "prompts/list") result(id, "{\"prompts\":[]}");
-        else if (m == "resources/read" && p["uri"].text.starts_with("ui://pitstop/galaxy")) result(id, "{\"contents\":[{\"uri\":" + escape(p["uri"].text) + ",\"mimeType\":\"text/html;profile=mcp-app\",\"text\":" + escape(page()) + ",\"_meta\":{\"ui\":{\"prefersBorder\":false,\"availableDisplayModes\":[\"inline\",\"fullscreen\",\"pip\"]}}}]}");
+        else if (m == "resources/read" && p["uri"].text.starts_with("ui://pitstop/galaxy")) result(id, "{\"contents\":[{\"uri\":" + escape(p["uri"].text) + ",\"mimeType\":\"text/html;profile=mcp-app\",\"text\":" + escape(page()) + ",\"_meta\":{\"ui\":{\"prefersBorder\":false,\"preferredDisplayMode\":\"fullscreen\",\"availableDisplayModes\":[\"inline\",\"fullscreen\",\"pip\"]}}}]}");
         else if (m == "tools/call") call(id, p);
         else send(id, "\"error\":{\"code\":-32601,\"message\":\"not supported\"}");
     }
@@ -142,17 +142,37 @@ public:
     }
 };
 
-// Makes Pitstop a plugin of the ChatGPT app on this computer. The program is copied, so that building Pitstop anew
-// never meets a file in use.
+// Copies this program to a place of its own, so that building Pitstop anew never meets a file in use.
+inline bool put_copy(const fs::path& self, const fs::path& exe) {
+    std::error_code ec; fs::create_directories(exe.parent_path(), ec); if (fs::equivalent(self, exe, ec)) return true;
+    fs::path old = exe; old += ".old"; fs::remove(old, ec); fs::rename(exe, old, ec); ec.clear(); fs::copy_file(self, exe, fs::copy_options::overwrite_existing, ec); if (ec) { printf("pitstop: could not write %s: %s\n", exe.string().c_str(), ec.message().c_str()); return false; } fs::remove(old, ec); return true;
+}
+inline fs::path claude_app() { std::error_code ec; const char* roam = getenv("APPDATA"); return kWindows ? (roam ? fs::path(roam) / "Claude" : fs::path()) : fs::exists(user_dir("Library/Application Support"), ec) ? user_dir("Library/Application Support/Claude") : user_dir(".config/Claude"); }
+// The Claude app reads the programs it may start from one file. Nothing else in that file is touched.
+inline void add_to_claude(const fs::path& self) {
+    std::error_code ec; fs::path dir = claude_app(); if (dir.empty() || !fs::is_directory(dir, ec)) return;
+    fs::path file = dir / "claude_desktop_config.json", exe = recent_file().parent_path() / (kWindows ? "pitstop.exe" : "pitstop"); string old = read_file(file); Json j = Json::parse(old); if (trim(old).empty()) { j = Json{}; j.type = Json::Obj; } else if (j.type != Json::Obj || squeeze(to_text(j)) != squeeze(old)) { printf("pitstop: %s has unusual text, so the Claude app was left as it is\n", file.string().c_str()); return; }
+    if (!put_copy(self, exe)) return; exe.make_preferred(); Json& list = field(j, "mcpServers", Json::Obj); std::erase_if(list.fields, [](auto& f) { return f.first == "pitstop"; }); list.fields.emplace_back("pitstop", Json::parse("{\"command\":" + escape(exe.string()) + ",\"args\":[\"serve\"]}")); string text = to_text(j, 2) + "\n"; if (text != old) write_file(file, text);
+    printf("pitstop: added to the Claude app. Restart it, then ask it in a chat to open the galaxy of your project\n");
+}
+constexpr const char* kIcon = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><defs><radialGradient id=\"c\"><stop offset=\"0\" stop-color=\"#fff3d6\"/><stop offset=\".4\" stop-color=\"#ffb454\"/><stop offset=\"1\" stop-color=\"#ffb454\" stop-opacity=\"0\"/></radialGradient></defs><rect width=\"64\" height=\"64\" rx=\"15\" fill=\"#080a1a\"/><g fill=\"none\" stroke-linecap=\"round\" stroke-width=\"4.5\"><path d=\"M32 32c0-9 9-15 17-11 7 4 8 13 4 20\" stroke=\"#6fa3ff\"/><path d=\"M32 32c0 9-9 15-17 11-7-4-8-13-4-20\" stroke=\"#b07bff\"/></g><circle cx=\"32\" cy=\"32\" r=\"13\" fill=\"url(#c)\"/><circle cx=\"32\" cy=\"32\" r=\"4\" fill=\"#fff\"/></svg>\n";
+// /pitstop: what an agent does when the person wants the whole task done with Pitstop. One text for all of them.
+inline void add_skill(const fs::path& exe) {
+    string s = string(reinterpret_cast<const char*>(kSkill), sizeof kSkill) + "On this computer there is no need for that: it is at " + exe.string() + "\n"; std::error_code ec;
+    fs::path all = user_dir(".agents/skills/pitstop"); write_file(all / "SKILL.md", s); write_file(all / "assets" / "icon.svg", kIcon);
+    write_file(all / "agents" / "openai.yaml", "interface:\n  display_name: \"Pitstop\"\n  short_description: \"C++ and C# work, found, edited and checked with Pitstop\"\n  icon_small: \"./assets/icon.svg\"\n  icon_large: \"./assets/icon.svg\"\n  brand_color: \"#ffb454\"\n");
+    bool claude = fs::is_directory(user_dir(".claude"), ec) || fs::is_directory(claude_app(), ec); if (claude) write_file(user_dir(".claude/skills/pitstop/SKILL.md"), s);
+    printf("pitstop: /pitstop is ready in Codex%s, in every project\n", claude ? " and Claude Code" : "");
+}
+// Makes Pitstop a plugin of the ChatGPT app on this computer, and a part of the Claude app when that is there too.
 inline int add_plugin(const fs::path& self) {
     std::error_code ec; fs::path home = user_dir(""), dir = user_dir(".codex/plugins/pitstop"), exe = dir / (kWindows ? "pitstop.exe" : "pitstop"), market = user_dir(".agents/plugins/marketplace.json");
     if (home.empty() || !fs::exists(self, ec)) { printf("pitstop: cannot tell where the home folder or this program is\n"); return 3; }
-    fs::create_directories(dir / ".codex-plugin", ec); fs::create_directories(recent_file().parent_path(), ec);
-    if (!fs::equivalent(self, exe, ec)) { fs::path old = exe; old += ".old"; fs::remove(old, ec); fs::rename(exe, old, ec); ec.clear(); fs::copy_file(self, exe, fs::copy_options::overwrite_existing, ec); if (ec) { printf("pitstop: could not write %s: %s\n", exe.string().c_str(), ec.message().c_str()); return 3; } fs::remove(old, ec); }
-    write_file(dir / ".codex-plugin" / "plugin.json", string("{\n  \"name\": \"pitstop\",\n  \"version\": \"") + VERSION + "\",\n  \"description\": \"A live map of your C++ project beside the chat. It flies to every edit and to every test that breaks.\",\n  \"author\": { \"name\": \"vaullto\" },\n  \"repository\": \"https://github.com/vaullto/pitstop\",\n  \"license\": \"MIT\",\n  \"mcpServers\": \"./.mcp.json\",\n  \"interface\": {\n    \"displayName\": \"Pitstop\",\n    \"shortDescription\": \"See your C++ project as a galaxy, live\",\n    \"longDescription\": \"Every function is a star and every file a sun. While the agent works, the map flies to the code it edits, and shows the way from a change to the test it broke.\",\n    \"developerName\": \"vaullto\",\n    \"category\": \"Developer Tools\",\n    \"capabilities\": [\"Interactive\", \"Read\"],\n    \"composerIcon\": \"./icon.svg\",\n    \"logo\": \"./icon.svg\",\n    \"defaultPrompt\": [\"Open the galaxy of this project\"]\n  }\n}\n");
+    fs::create_directories(dir / ".codex-plugin", ec); fs::create_directories(recent_file().parent_path(), ec); if (!put_copy(self, exe)) return 3; add_to_claude(self);
+    write_file(dir / ".codex-plugin" / "plugin.json", string("{\n  \"name\": \"pitstop\",\n  \"version\": \"") + VERSION + "\",\n  \"description\": \"A live map of your C++ or C# project beside the chat. It flies to every edit and to every test that breaks.\",\n  \"author\": { \"name\": \"vaullto\" },\n  \"repository\": \"https://github.com/vaullto/pitstop\",\n  \"license\": \"MIT\",\n  \"mcpServers\": \"./.mcp.json\",\n  \"interface\": {\n    \"displayName\": \"Pitstop\",\n    \"shortDescription\": \"See your code as a galaxy, live\",\n    \"longDescription\": \"Every function is a star and every file a sun. While the agent works, the map flies to the code it edits, and shows the way from a change to the test it broke.\",\n    \"developerName\": \"vaullto\",\n    \"category\": \"Developer Tools\",\n    \"capabilities\": [\"Interactive\", \"Read\"],\n    \"composerIcon\": \"./icon.svg\",\n    \"logo\": \"./icon.svg\",\n    \"defaultPrompt\": [\"Open the galaxy of this project\"]\n  }\n}\n");
     exe.make_preferred(); dir.make_preferred();
     write_file(dir / ".mcp.json", "{\n  \"mcpServers\": {\n    \"pitstop\": { \"command\": " + escape(exe.string()) + ", \"args\": [\"serve\"] }\n  }\n}\n");
-    write_file(dir / "icon.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 64 64\"><defs><radialGradient id=\"c\"><stop offset=\"0\" stop-color=\"#fff3d6\"/><stop offset=\".4\" stop-color=\"#ffb454\"/><stop offset=\"1\" stop-color=\"#ffb454\" stop-opacity=\"0\"/></radialGradient></defs><rect width=\"64\" height=\"64\" rx=\"15\" fill=\"#080a1a\"/><g fill=\"none\" stroke-linecap=\"round\" stroke-width=\"4.5\"><path d=\"M32 32c0-9 9-15 17-11 7 4 8 13 4 20\" stroke=\"#6fa3ff\"/><path d=\"M32 32c0 9-9 15-17 11-7-4-8-13-4-20\" stroke=\"#b07bff\"/></g><circle cx=\"32\" cy=\"32\" r=\"13\" fill=\"url(#c)\"/><circle cx=\"32\" cy=\"32\" r=\"4\" fill=\"#fff\"/></svg>\n");
+    write_file(dir / "icon.svg", kIcon); add_skill(exe);
     Json j = Json::parse(read_file(market)); if (j.type != Json::Obj) j = Json::parse("{\"name\":\"local\",\"interface\":{\"displayName\":\"On this computer\"},\"plugins\":[]}");
     Json& list = field(j, "plugins", Json::Arr); std::erase_if(list.items, [](auto& p) { return p["name"].text == "pitstop"; });
     list.items.push_back(Json::parse("{\"name\":\"pitstop\",\"source\":{\"source\":\"local\",\"path\":\"./.codex/plugins/pitstop\"},\"policy\":{\"installation\":\"AVAILABLE\",\"authentication\":\"ON_INSTALL\"},\"category\":\"Developer Tools\"}"));

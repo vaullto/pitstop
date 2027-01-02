@@ -2,7 +2,7 @@
 #pragma once
 #include "util.h"
 
-struct Issue { string file; int line = 0; string text, from; };
+struct Issue { string file; int line = 0; string text, from, help; };
 
 struct Reporter {
     fs::path root;
@@ -53,6 +53,10 @@ struct Reporter {
                 if (m.back() == ']') if (size_t b = m.rfind(" ["); b != m.npos && has(m.substr(b), "proj")) m.resize(b);
                 i.text = clip(m, 300); if (!ours(i.file)) i.from = from; from.clear(); add(i); continue;
             }
+            if (p != l.npos) {     // no line: "Shop.csproj : error NU1101: ...", "CSC : error CS5001: ..."
+                size_t a = l.find("error", p); string m = trim(string_view(l).substr(a)), code = m.substr(6, m.find(':') == m.npos ? 0 : m.find(':') - 6); f = trim(string_view(l).substr(0, p)); while (!f.empty() && f.back() == ':') f = trim(f.substr(0, f.size() - 1));
+                if (!code.empty() && code.size() < 14 && isupper((unsigned char)code[0]) && isdigit((unsigned char)code.back())) { if (m.back() == ']') if (size_t b = m.rfind(" ["); b != m.npos && has(m.substr(b), "proj")) { if (!ours(f)) f = m.substr(b + 2, m.size() - b - 3), f = f.substr(0, f.find("::")); m.resize(b); } if (ours(f)) i.file = f; i.text = clip(m, 300); add(i); continue; }
+            }
             if (l.starts_with("CMake Error")) {
                 size_t a = l.find(" at "), b = l.find(" (", a == l.npos ? 0 : a); string m;
                 if (a != l.npos && place(string_view(l).substr(a + 4, b - a - 4), i.file, i.line)) {} else m = l;
@@ -72,12 +76,13 @@ struct Reporter {
     string show(const vector<Issue>& v, size_t most = 8) const {
         string s;
         for (size_t k = 0; k < v.size() && k < most; k++) {
-            auto& i = v[k]; if (!i.file.empty()) s += i.file + ":" + std::to_string(i.line) + ": ";
+            auto& i = v[k]; if (!i.file.empty()) s += i.file + (i.line ? ":" + std::to_string(i.line) : "") + ": ";
             s += i.text + "\n";
             string at = i.from; if (!at.empty()) s += "    reached from " + at + "\n";
             string f = i.file; int ln = i.line;
             if (!at.empty()) if (string g; place(at, g, ln)) f = g;
             if (ln > 0 && ours(f)) { auto L = split(read_file(root / f), '\n'); if ((size_t)ln <= L.size()) if (auto t = trim(L[(size_t)ln - 1]); !t.empty()) s += "    > " + clip(t, 160) + "\n"; }
+            s += i.help;
         }
         if (v.size() > most) s += "+ " + std::to_string(v.size() - most) + " more (fix these first)\n";
         return s;
@@ -89,7 +94,7 @@ struct Reporter {
     }
     // What a failing test printed, without the parts that passed.
     string failure(const string& out) const {
-        vector<string> keep; bool asan = has(out, "ERROR: AddressSanitizer");
+        vector<string> keep, calls; bool asan = has(out, "ERROR: AddressSanitizer");
         for (auto& l : split(out, '\n')) {
             string t = trim(l); if (t.empty()) continue;
             if (asan) {
@@ -99,6 +104,13 @@ struct Reporter {
                 shorten(t);
                 keep.push_back((frame ? "    " : "") + clip(t, 220)); continue;
             }
+            if (size_t d = t.find_first_not_of("0123456789"); d && d != t.npos && t.compare(d, 2, ") ") == 0 && trim(t.substr(d + 1)).starts_with("at ")) t = trim(t.substr(d + 1));       // NUnit counts them
+            if (t.starts_with("at ") && (has(t, "(") || has(t, ":line "))) {       // .NET: "at Shop.Cart.Total(Int32 n) in /home/me/shop/Cart.cs:line 12". Only the project's own calls, each once
+                size_t in = t.rfind(" in "), ln = t.rfind(":line "); if (in == t.npos || ln == t.npos || ln < in) continue; string f = rel(t.substr(in + 4, ln - in - 4)); if (!ours(f)) continue;
+                string who = t.substr(3, std::min(t.find('('), in) - 3); who = who.substr(0, who.find('[')); if (size_t d = who.find(".<"); d != who.npos) { size_t a = who.find_first_not_of('<', d + 1), z = who.find('>', a); if (a != who.npos && z != who.npos) who = who.substr(0, d) + "." + who.substr(a, z - a); } size_t dot = who.rfind('.'); if (dot != who.npos && dot) if (size_t c = who.rfind('.', dot - 1); c != who.npos) who = who.substr(c + 1);
+                string l_ = "at " + f + ":" + trim(t.substr(ln + 6)) + "  " + who; if (std::find(calls.begin(), calls.end(), l_) == calls.end()) calls.push_back(l_); continue;
+            }
+            if (t.starts_with("--- End of stack trace") || t.starts_with("----- Inner Stack") || t.starts_with("--- End of inner")) continue;
             bool noise = false;
             for (const char* w : {"[ RUN ", "[       OK", "[-----", "[=====", "[  PASSED", "Running main()", "Note: Google Test", "Note: Randomizing"}) noise |= t.starts_with(w);
             if (noise) continue;
@@ -106,6 +118,7 @@ struct Reporter {
             shorten(l);
             keep.push_back(clip(l, 300));
         }
+        for (size_t i = 0; i < calls.size(); i++) { if (calls.size() > 7 && i == 4) { keep.push_back("  ... " + std::to_string(calls.size() - 6) + " calls ..."); i = calls.size() - 2; } keep.push_back("  " + calls[i]); }
         string s; size_t n = keep.size();
         for (size_t i = 0; i < n; i++) { if (n > 26 && i == 16) { s += "  ... " + std::to_string(n - 24) + " lines ...\n"; i = n - 8; } s += "  " + keep[i] + "\n"; }
         return s;

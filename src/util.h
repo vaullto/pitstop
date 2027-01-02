@@ -6,9 +6,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
+#include <mutex>
 #include <set>
 #include <sstream>
 #include <string>
@@ -22,12 +25,21 @@
 #include <io.h>
 #include <share.h>
 #include <sys/stat.h>
-#define popen _popen
-#define pclose _pclose
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#undef min      // names that Windows takes for itself
+#undef max
+#undef near
+#undef far
 constexpr bool kWindows = true;
 constexpr char kPathSep = ';';
 #else
 #include <fcntl.h>
+#include <poll.h>
+#include <signal.h>
 #include <sys/file.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -80,35 +92,124 @@ inline bool glob(string_view p, string_view s) {
     return i == p.size();
 }
 
-struct Result { int code; string out; };
 inline string quote(const string& s) {
     if (s.find_first_of(" \t;&()$'*<>|") == s.npos && !s.empty()) return s;
     if (kWindows && !s.empty() && s.back() == '\\') return "\"" + s + "\\\"";      // a lone \ would hide the closing quote
     return kWindows ? "\"" + s + "\"" : "'" + [&] { string o; for (char c : s) o += c == '\'' ? string("'\\''") : string(1, c); return o; }() + "'";
 }
-inline Result run(const string& cmd, const fs::path& dir = {}) {
-    string c = dir.empty() ? cmd : (kWindows ? "cd /d " : "cd ") + quote(dir.string()) + " && " + cmd;
-    c += " 2>&1";
-    if (kWindows) c = "\"" + c + "\"";
-    fflush(stdout);
-    FILE* p = popen(c.c_str(), "r");
-    if (!p) return {127, "cannot start: " + cmd};
-    string out; char b[65536];
-    for (size_t n; (n = fread(b, 1, sizeof b, p)) > 0;) out.append(b, n);
-    int r = pclose(p);
-#ifndef _WIN32
-    r = WIFEXITED(r) ? WEXITSTATUS(r) : 128;
+inline double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+// A command of the shell, running. It ends when the command ends, even if something it started lives on and holds
+// its output open, as the build servers of .NET do. Past its time limit it is stopped with all it started.
+struct Result { int code = 127; string out; bool late = false; double secs = 0; };
+class Process {
+#ifdef _WIN32
+    HANDLE pipe = nullptr, proc = nullptr, job = nullptr;
+#else
+    int pipe = -1; pid_t pid = -1; int status = 0;
 #endif
-    string clean; clean.reserve(out.size());      // drop colours and carriage returns
-    for (size_t i = 0; i < out.size(); i++) {
-        if (out[i] == '\x1b' && i + 1 < out.size() && out[i + 1] == '[') { i += 2; while (i < out.size() && !isalpha((unsigned char)out[i])) i++; }
-        else if (out[i] != '\r') clean += out[i];
+    bool started = false; double begun = now();
+public:
+    string out;
+    Process(const string& cmd, const fs::path& dir, bool own_group) {
+        fflush(stdout); static std::mutex one;
+#ifdef _WIN32
+        // While the writing end can be inherited no other process may start, or it would keep the pipe open.
+        std::lock_guard lock(one); SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE}; HANDLE w = nullptr; if (!CreatePipe(&pipe, &w, &sa, 0)) return; SetHandleInformation(pipe, HANDLE_FLAG_INHERIT, 0);
+        HANDLE nul = CreateFileA("NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+        STARTUPINFOA si{}; si.cb = sizeof si; si.dwFlags = STARTF_USESTDHANDLES; si.hStdInput = nul; si.hStdOutput = si.hStdError = w; PROCESS_INFORMATION pi{};
+        const char* shell = getenv("ComSpec"); string line = string(shell ? shell : "cmd.exe") + " /d /s /c \"" + cmd + "\"", at = dir.string();
+        started = CreateProcessA(nullptr, line.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED | (GetConsoleWindow() ? 0 : CREATE_NO_WINDOW), nullptr, at.empty() ? nullptr : at.c_str(), &si, &pi) != 0;
+        CloseHandle(w); if (nul != INVALID_HANDLE_VALUE) CloseHandle(nul); if (!started) return; proc = pi.hProcess;
+        if (own_group) if (job = CreateJobObjectA(nullptr, nullptr); job) { JOBOBJECT_EXTENDED_LIMIT_INFORMATION l{}; l.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE; SetInformationJobObject(job, JobObjectExtendedLimitInformation, &l, sizeof l); AssignProcessToJobObject(job, proc); }
+        ResumeThread(pi.hThread); CloseHandle(pi.hThread);
+#else
+        std::lock_guard lock(one); int p[2]; if (::pipe(p)) return; fcntl(p[0], F_SETFD, FD_CLOEXEC); fcntl(p[1], F_SETFD, FD_CLOEXEC); string at = dir.string(); pid = fork();
+        if (pid == 0) { if (own_group) setpgid(0, 0); dup2(p[1], 1); dup2(p[1], 2); int nul = ::open("/dev/null", O_RDONLY); if (nul >= 0) dup2(nul, 0); if (!at.empty() && chdir(at.c_str())) _exit(126); execl("/bin/sh", "sh", "-c", cmd.c_str(), (char*)nullptr); _exit(127); }
+        ::close(p[1]); pipe = p[0]; started = pid > 0; if (started) fcntl(pipe, F_SETFL, O_NONBLOCK); if (started && own_group) setpgid(pid, pid);
+#endif
     }
-    return {r, clean};
+    Process(const Process&) = delete; Process& operator=(const Process&) = delete;
+    ~Process() {
+#ifdef _WIN32
+        for (HANDLE h : {pipe, proc, job}) if (h) CloseHandle(h);
+#else
+        if (pipe >= 0) ::close(pipe);
+#endif
+    }
+    bool ok() const { return started; }
+    // Takes what was printed so far. false: nothing came.
+    bool read() {
+        char b[65536]; bool got = false;
+#ifdef _WIN32
+        for (DWORD n = 0; PeekNamedPipe(pipe, nullptr, 0, nullptr, &n, nullptr) && n && ReadFile(pipe, b, sizeof b, &n, nullptr) && n;) { out.append(b, n); got = true; }
+#else
+        for (ssize_t n; (n = ::read(pipe, b, sizeof b)) > 0;) { out.append(b, (size_t)n); got = true; }
+#endif
+        return got;
+    }
+    // Waits a moment for output or for the end. true: the command has ended.
+    bool ended(int ms) {
+#ifdef _WIN32
+        return WaitForSingleObject(proc, (DWORD)ms) == WAIT_OBJECT_0;
+#else
+        if (pid < 0) return true; if (waitpid(pid, &status, WNOHANG) == pid) { pid = -1; return true; }
+        pollfd f{pipe, POLLIN, 0}; poll(&f, 1, ms); if (f.revents & POLLHUP && !(f.revents & POLLIN)) std::this_thread::sleep_for(std::chrono::milliseconds(std::min(ms, 2)));
+        if (waitpid(pid, &status, WNOHANG) == pid) { pid = -1; return true; } return false;
+#endif
+    }
+    int code() const {
+#ifdef _WIN32
+        DWORD c = 1; GetExitCodeProcess(proc, &c); return (int)c;
+#else
+        return WIFEXITED(status) ? WEXITSTATUS(status) : 128 + (WIFSIGNALED(status) ? WTERMSIG(status) : 0);
+#endif
+    }
+    void stop() {
+#ifdef _WIN32
+        if (job) TerminateJobObject(job, 1); else TerminateProcess(proc, 1); WaitForSingleObject(proc, 5000);
+#else
+        if (pid > 0) { kill(-pid, SIGKILL); kill(pid, SIGKILL); waitpid(pid, &status, 0); pid = -1; }
+#endif
+    }
+    // Asks it to end, as Ctrl+C does: a build tool then throws away what is half written.
+    void interrupt() {
+#ifdef _WIN32
+        stop();
+#else
+        if (pid > 0) kill(-pid, SIGINT);
+#endif
+    }
+    double age() const { return now() - begun; }
+    string text() const {      // without colours and carriage returns
+        string clean; clean.reserve(out.size());
+        for (size_t i = 0; i < out.size(); i++) {
+            if (out[i] == '\x1b' && i + 1 < out.size() && out[i + 1] == '[') { i += 2; while (i < out.size() && !isalpha((unsigned char)out[i])) i++; }
+            else if (out[i] != '\r') clean += out[i];
+        }
+        return clean;
+    }
+};
+inline Result run(const string& cmd, const fs::path& dir = {}, double limit = 0, const std::function<bool()>& enough = {}) {
+    Process p(cmd, dir, limit > 0 || enough); bool asked = false; if (!p.ok()) return {127, "cannot start: " + cmd}; Result r;
+    for (int ms = 1;; ms = std::min(ms * 2, 50)) { if (p.read()) ms = 1; if (p.ended(ms)) break; if (limit > 0 && p.age() > limit) { p.read(); p.stop(); r.late = true; break; } if (!asked && enough && enough()) { asked = true; p.interrupt(); } }
+    for (int k = 0; k < 20 && p.read(); k++) {}      // the last words
+    r.code = r.late ? 124 : p.code(); r.out = p.text(); r.secs = p.age(); return r;
+}
+// A program that goes on by itself after this one has ended.
+inline void start_alone(const string& exe, const string& arg, const fs::path& dir) {
+#ifdef _WIN32
+    string line = quote(exe) + " " + arg, at = dir.string(); STARTUPINFOA si{}; si.cb = sizeof si; PROCESS_INFORMATION pi{};
+    for (DWORD more : {(DWORD)CREATE_BREAKAWAY_FROM_JOB, (DWORD)0}) if (string l = line; CreateProcessA(nullptr, l.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | BELOW_NORMAL_PRIORITY_CLASS | more, nullptr, at.c_str(), &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return; }
+#else
+    fflush(stdout); pid_t p = fork(); if (p > 0) { int s; waitpid(p, &s, 0); return; } if (p < 0) return; string at = dir.string();
+    if (setsid() < 0 || fork() != 0) _exit(0); int nul = ::open("/dev/null", O_RDWR); if (nul >= 0) { dup2(nul, 0); dup2(nul, 1); dup2(nul, 2); } for (int f = 3; f < 256; f++) ::close(f);
+    if (nice(10) == -1) {} if (chdir(at.c_str())) _exit(1); execlp(exe.c_str(), exe.c_str(), arg.c_str(), (char*)nullptr); _exit(127);
+#endif
 }
 // Two agents in one project take turns, because two builds in one folder would damage each other.
 struct Lock {
-    int fd = -1;
+    int fd = -1; bool held = false;
     bool take(const fs::path& p) {
 #ifdef _WIN32
         return _wsopen_s(&fd, p.c_str(), _O_CREAT | _O_RDWR | _O_NOINHERIT, _SH_DENYRW, _S_IREAD | _S_IWRITE) == 0;
@@ -117,9 +218,9 @@ struct Lock {
         return fd < 0 || flock(fd, LOCK_EX | LOCK_NB) == 0;
 #endif
     }
-    explicit Lock(const fs::path& p) {
-        if (take(p)) return;
-        printf("pitstop: waiting for another pitstop in this project\n"); fflush(stdout);
+    explicit Lock(const fs::path& p, bool quiet = false, bool wait = true) {
+        if (take(p)) { held = true; return; } if (!wait) return; held = true;
+        if (!quiet) printf("pitstop: waiting for another pitstop in this project\n"); fflush(stdout);
         for (int i = 0; i < 18000 && !take(p); i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     ~Lock() {
@@ -130,6 +231,7 @@ struct Lock {
 #endif
     }
 };
+inline string user_folder() { const char* h = getenv(kWindows ? "USERPROFILE" : "HOME"); return h ? h : ""; }
 inline string find_program(const string& name) {
     const char* path = getenv("PATH"); std::error_code ec;
     for (auto& d : split(path ? path : "", kPathSep)) {

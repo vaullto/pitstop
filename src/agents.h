@@ -27,12 +27,12 @@ inline Json& field(Json& j, const string& k, decltype(Json::type) t) {
 }
 inline Json text_json(const string& s) { Json j; j.type = Json::Str; j.text = s; return j; }
 
-struct Agent { const char *name, *sign, *file, *edit, *edit_match, *shell, *shell_match, *stop; int unit; bool flat; };
+struct Agent { const char *name, *sign, *file, *edit, *edit_match, *shell, *shell_match, *stop, *prompt; int unit; bool flat; };
 inline const Agent kAgents[] = {
-    {"Claude Code", ".claude", ".claude/settings.json", "PostToolUse", "Edit|Write|MultiEdit", "PreToolUse", "Bash", "Stop", 1, false},
-    {"Codex", ".codex", ".codex/hooks.json", "PostToolUse", "^apply_patch$", nullptr, nullptr, "Stop", 1, false},
-    {"Gemini CLI", ".gemini", ".gemini/settings.json", "AfterTool", "write_file|replace", "BeforeTool", "run_shell_command", "AfterAgent", 1000, false},
-    {"Cursor", ".cursor", ".cursor/hooks.json", "postToolUse", "Write|StrReplace", nullptr, nullptr, "stop", 1, true},
+    {"Claude Code", ".claude", ".claude/settings.json", "PostToolUse", "Edit|Write|MultiEdit", "PreToolUse", "Bash", "Stop", "UserPromptSubmit", 1, false},
+    {"Codex", ".codex", ".codex/hooks.json", "PostToolUse", "^apply_patch$", nullptr, nullptr, "Stop", "UserPromptSubmit", 1, false},
+    {"Gemini CLI", ".gemini", ".gemini/settings.json", "AfterTool", "write_file|replace", "BeforeTool", "run_shell_command", "AfterAgent", nullptr, 1000, false},
+    {"Cursor", ".cursor", ".cursor/hooks.json", "postToolUse", "Write|StrReplace", nullptr, nullptr, "stop", nullptr, 1, true},
 };
 inline bool is_ours(const Json& h) { return h["command"].text.starts_with("pitstop hook"); }
 inline void drop_ours(Json& hooks) {
@@ -59,7 +59,7 @@ inline string set_hooks(const fs::path& root, const Agent& a, bool on) {
     };
     if (on) {
         if (a.flat && j["version"].type == Json::Null) { Json v; v.type = Json::Num; v.text = "1"; j.fields.insert(j.fields.begin(), {"version", v}); }
-        add(a.edit, a.edit_match, 10); add(a.shell, a.shell_match, 10); add(a.stop, nullptr, 600);
+        add(a.edit, a.edit_match, 10); add(a.shell, a.shell_match, 10); add(a.prompt, nullptr, 10); add(a.stop, nullptr, 600);
     } else {
         if (hooks.fields.empty()) std::erase_if(j.fields, [](auto& f) { return f.first == "hooks"; });
         if (j.fields.empty() || (a.flat && j.fields.size() == 1 && j.fields[0].first == "version")) { std::error_code ec; fs::remove(p, ec); return string("removed the hooks from ") + a.file + "\n"; }
@@ -68,7 +68,7 @@ inline string set_hooks(const fs::path& root, const Agent& a, bool on) {
     return on ? string(a.name) + " now has to pass pitstop before it can finish (" + a.file + ")\n" : string("removed the hooks from ") + a.file + "\n";
 }
 
-// "cmake --build build && ctest --test-dir build | tail" asks what pitstop answers better. Anything
+// "cmake --build build && ctest --test-dir build | tail", or "dotnet test", asks what pitstop answers better. Anything
 // less plain than that returns "" and runs as it was written. cd_to: the folder the command moved to.
 inline string instead_of(string c, string& cd_to) {
     string l = lower(c); if (has(l, "release") || has(l, "relwithdebinfo")) return "";
@@ -81,6 +81,8 @@ inline string instead_of(string c, string& cd_to) {
         if (has(part, "&")) return "";
         string w = part.substr(0, part.find(' '));
         if (w == "cd" && out.empty() && !tests) { cd_to = trim(part.substr(2)); if (cd_to.size() > 1 && (cd_to[0] == '"' || cd_to[0] == '\'')) cd_to = cd_to.substr(1, cd_to.size() - 2); out = part + " && "; }
+        else if (part == "dotnet test" || part.starts_with("dotnet test ")) { for (const char* no : {"--filter", "--list-tests", "--collect", "--logger", "--settings", " -s ", " -l ", " -t", "--framework", " -f ", "--help", " -h", "--blame", ".dll", " -p:", "--no-build"}) if (has(part, no)) return ""; tests = true; }
+        else if (part.starts_with("dotnet build") || part == "dotnet restore") {}
         else if (w == "ctest") { for (const char* no : {"--version", "--help", " -N", "--show-only", " -S", " -D", " -T", " -M", "--repeat", "--print-labels", "--rerun"}) if (has(part, no)) return ""; tests = true; }
         else if (!(part.starts_with("cmake --build") && !has(part, "--target install")) && !part.starts_with("cmake -") && w != "ninja" && w != "make") return "";
     }
