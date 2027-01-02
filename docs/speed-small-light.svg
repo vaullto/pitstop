@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="432" viewBox="0 0 400 432" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Noto Sans,Helvetica,Arial,sans-serif">
+<title>Seconds until the agent knows whether its edit is good</title>
+<text x="0.0" y="18" font-size="18" font-weight="600" fill="#1f2328">Seconds until the agent knows</text>
+<text x="0.0" y="41" font-size="18" font-weight="600" fill="#1f2328">whether its edit is good</text>
+<rect x="0" y="56" width="12" height="12" rx="3" fill="#d97706"/>
+<text x="19.0" y="67" font-size="14" font-weight="400" fill="#1f2328">Pitstop</text>
+<rect x="92" y="56" width="12" height="12" rx="3" fill="#a9b0bb"/>
+<text x="111.0" y="67" font-size="14" font-weight="400" fill="#1f2328">Plain build and tests</text>
+<text x="0" y="104" font-size="14" font-weight="600" fill="#1f2328">Nothing changed<tspan dx="8" font-size="12" font-weight="400" fill="#59636e">Abseil, C++, 359 tests</tspan></text>
+<path d="M0 112h1.2a1.2 1.2 0 0 1 1.2 1.2v10.5a1.2 1.2 0 0 1 -1.2 1.2h-1.2z" fill="#d97706"/><text x="9.5" y="123" font-size="13" font-weight="600" fill="#1f2328">0.1 s</text>
+<path d="M0 127h286.1a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-286.1z" fill="#a9b0bb"/><text x="297.1" y="138" font-size="13" font-weight="400" fill="#59636e">80 s</text>
+<text x="0" y="168" font-size="14" font-weight="600" fill="#1f2328">An edit that 28 tests see<tspan dx="8" font-size="12" font-weight="400" fill="#59636e">Abseil</tspan></text>
+<path d="M0 176h93.9a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-93.9z" fill="#d97706"/><text x="104.9" y="187" font-size="13" font-weight="600" fill="#1f2328">27 s</text>
+<path d="M0 191h326.0a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-326.0z" fill="#a9b0bb"/><text x="337.0" y="202" font-size="13" font-weight="400" fill="#59636e">91 s</text>
+<text x="0" y="232" font-size="14" font-weight="600" fill="#1f2328">Nothing changed<tspan dx="8" font-size="12" font-weight="400" fill="#59636e">Polly, C#, 3,109 tests</tspan></text>
+<path d="M0 240h1.2a1.2 1.2 0 0 1 1.2 1.2v10.5a1.2 1.2 0 0 1 -1.2 1.2h-1.2z" fill="#d97706"/><text x="9.5" y="251" font-size="13" font-weight="600" fill="#1f2328">0.1 s</text>
+<path d="M0 255h217.2a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-217.2z" fill="#a9b0bb"/><text x="228.2" y="266" font-size="13" font-weight="400" fill="#59636e">61 s</text>
+<text x="0" y="296" font-size="14" font-weight="600" fill="#1f2328">An edit that 2 of 5 test projects see<tspan dx="8" font-size="12" font-weight="400" fill="#59636e">Polly</tspan></text>
+<path d="M0 304h21.4a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-21.4z" fill="#d97706"/><text x="32.4" y="315" font-size="13" font-weight="600" fill="#1f2328">7 s</text>
+<path d="M0 319h224.5a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-224.5z" fill="#a9b0bb"/><text x="235.5" y="330" font-size="13" font-weight="400" fill="#59636e">63 s</text>
+<text x="0" y="360" font-size="14" font-weight="600" fill="#1f2328">An edit in the core that all 5 use<tspan dx="8" font-size="12" font-weight="400" fill="#59636e">Polly</tspan></text>
+<path d="M0 368h206.3a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-206.3z" fill="#d97706"/><text x="217.3" y="379" font-size="13" font-weight="600" fill="#1f2328">58 s</text>
+<path d="M0 383h311.5a4.0 4.0 0 0 1 4.0 4.0v5.0a4.0 4.0 0 0 1 -4.0 4.0h-311.5z" fill="#a9b0bb"/><text x="322.5" y="394" font-size="13" font-weight="400" fill="#59636e">87 s</text>
+<text x="0.0" y="428" font-size="12.5" font-weight="400" fill="#59636e">Linux, 2 CPU cores. Less is better</text>
+</svg>

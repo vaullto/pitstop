@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="360" viewBox="0 0 880 360" role="img" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Noto Sans Arabic,IBM Plex Sans Arabic,Tahoma,Arial,sans-serif">
+<title>كم ثانية لين يدري الـ AI إن تعديله سليم، مع Pitstop وبدونه</title>
+<text x="880" y="22" direction="rtl" font-size="19" font-weight="600" fill="#1f2328" text-anchor="start">كم ثانية لين يدري الـ AI إن تعديله سليم</text>
+<rect x="868" y="42" width="12" height="12" rx="3" fill="#d97706"/><text x="861" y="53" direction="rtl" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">مع Pitstop</text>
+<rect x="754" y="42" width="12" height="12" rx="3" fill="#a9b0bb"/><text x="747" y="53" direction="rtl" font-size="14" font-weight="400" fill="#1f2328" text-anchor="start">بالطريقة العادية</text>
+<text x="0" y="53" direction="rtl" font-size="13" font-weight="400" fill="#59636e" text-anchor="end">على Linux بمعالج فيه نواتين. الأقل أحسن</text>
+<path d="M562.5 80V350" stroke="#d1d9e0" stroke-width="1"/>
+<text x="578" y="98" direction="rtl" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">ما تغيّر شي</text><text x="578" y="116" direction="rtl" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">مشروع Abseil بلغة C++‎، فيه 359 اختبار</text>
+<path d="M562 86h-1.2a1.2 1.2 0 0 0 -1.2 1.2v11.5a1.2 1.2 0 0 0 1.2 1.2h1.2z" fill="#d97706"/><text x="551.5" y="97.5" direction="rtl" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">0.1 ث</text>
+<path d="M562 102h-435.6a4.0 4.0 0 0 0 -4.0 4.0v6.0a4.0 4.0 0 0 0 4.0 4.0h435.6z" fill="#a9b0bb"/><text x="114.4" y="113.5" direction="rtl" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">80 ث</text>
+<text x="578" y="152" direction="rtl" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">تعديل يوصل لـ 28 اختبار</text><text x="578" y="170" direction="rtl" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">Abseil</text>
+<path d="M562 140h-144.4a4.0 4.0 0 0 0 -4.0 4.0v6.0a4.0 4.0 0 0 0 4.0 4.0h144.4z" fill="#d97706"/><text x="405.6" y="151.5" direction="rtl" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">27 ث</text>
+<path d="M562 156h-496.0a4.0 4.0 0 0 0 -4.0 4.0v6.0a4.0 4.0 0 0 0 4.0 4.0h496.0z" fill="#a9b0bb"/><text x="54.0" y="167.5" direction="rtl" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">91 ث</text>
+<text x="578" y="206" direction="rtl" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">ما تغيّر شي</text><text x="578" y="224" direction="rtl" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">مشروع Polly بلغة C#‎، فيه 3109 اختبار</text>
+<path d="M562 194h-1.2a1.2 1.2 0 0 0 -1.2 1.2v11.5a1.2 1.2 0 0 0 1.2 1.2h1.2z" fill="#d97706"/><text x="551.5" y="205.5" direction="rtl" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">0.1 ث</text>
+<path d="M562 210h-331.2a4.0 4.0 0 0 0 -4.0 4.0v6.0a4.0 4.0 0 0 0 4.0 4.0h331.2z" fill="#a9b0bb"/><text x="218.8" y="221.5" direction="rtl" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">61 ث</text>
+<text x="578" y="260" direction="rtl" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">تعديل يوصل لمشروعين اختبارات من 5</text><text x="578" y="278" direction="rtl" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">Polly</text>
+<path d="M562 248h-34.5a4.0 4.0 0 0 0 -4.0 4.0v6.0a4.0 4.0 0 0 0 4.0 4.0h34.5z" fill="#d97706"/><text x="515.5" y="259.5" direction="rtl" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">7 ث</text>
+<path d="M562 264h-342.2a4.0 4.0 0 0 0 -4.0 4.0v6.0a4.0 4.0 0 0 0 4.0 4.0h342.2z" fill="#a9b0bb"/><text x="207.8" y="275.5" direction="rtl" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">63 ث</text>
+<text x="578" y="314" direction="rtl" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">تعديل في الأساس اللي يستخدمه الكل</text><text x="578" y="332" direction="rtl" font-size="12.5" font-weight="400" fill="#59636e" text-anchor="end">Polly</text>
+<path d="M562 302h-314.7a4.0 4.0 0 0 0 -4.0 4.0v6.0a4.0 4.0 0 0 0 4.0 4.0h314.7z" fill="#d97706"/><text x="235.3" y="313.5" direction="rtl" font-size="13" font-weight="600" fill="#1f2328" text-anchor="start">58 ث</text>
+<path d="M562 318h-474.0a4.0 4.0 0 0 0 -4.0 4.0v6.0a4.0 4.0 0 0 0 4.0 4.0h474.0z" fill="#a9b0bb"/><text x="76.0" y="329.5" direction="rtl" font-size="13" font-weight="400" fill="#59636e" text-anchor="start">87 ث</text>
+</svg>

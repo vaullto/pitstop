@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="432" viewBox="0 0 400 432" role="img" font-family="Segoe UI,-apple-system,BlinkMacSystemFont,Noto Sans Arabic,IBM Plex Sans Arabic,Tahoma,Arial,sans-serif">
+<title>كم ثانية لين يدري الـ AI إن تعديله سليم</title>
+<text x="400.0" y="18" direction="rtl" font-size="18" font-weight="600" fill="#1f2328">كم ثانية لين يدري الـ AI</text>
+<text x="400.0" y="41" direction="rtl" font-size="18" font-weight="600" fill="#1f2328">إن تعديله سليم</text>
+<rect x="388" y="56" width="12" height="12" rx="3" fill="#d97706"/>
+<text x="381.0" y="67" direction="rtl" font-size="14" font-weight="400" fill="#1f2328">مع Pitstop</text>
+<rect x="284" y="56" width="12" height="12" rx="3" fill="#a9b0bb"/>
+<text x="277.0" y="67" direction="rtl" font-size="14" font-weight="400" fill="#1f2328">بالطريقة العادية</text>
+<text x="400" y="104" direction="rtl" font-size="14" font-weight="600" fill="#1f2328">ما تغيّر شي‏<tspan dx="-8" font-size="12" font-weight="400" fill="#59636e">Abseil بلغة C++‎، فيه 359 اختبار</tspan></text>
+<path d="M400 112h-1.2a1.2 1.2 0 0 0 -1.2 1.2v10.5a1.2 1.2 0 0 0 1.2 1.2h1.2z" fill="#d97706"/><text x="390.5" y="123" direction="rtl" font-size="13" font-weight="600" fill="#1f2328">0.1 ث</text>
+<path d="M400 127h-286.1a4.0 4.0 0 0 0 -4.0 4.0v5.0a4.0 4.0 0 0 0 4.0 4.0h286.1z" fill="#a9b0bb"/><text x="102.9" y="138" direction="rtl" font-size="13" font-weight="400" fill="#59636e">80 ث</text>
+<text x="400" y="168" direction="rtl" font-size="14" font-weight="600" fill="#1f2328">تعديل يوصل لـ 28 اختبار‏<tspan dx="-8" font-size="12" font-weight="400" fill="#59636e">Abseil</tspan></text>
+<path d="M400 176h-93.9a4.0 4.0 0 0 0 -4.0 4.0v5.0a4.0 4.0 0 0 0 4.0 4.0h93.9z" fill="#d97706"/><text x="295.1" y="187" direction="rtl" font-size="13" font-weight="600" fill="#1f2328">27 ث</text>
+<path d="M400 191h-326.0a4.0 4.0 0 0 0 -4.0 4.0v5.0a4.0 4.0 0 0 0 4.0 4.0h326.0z" fill="#a9b0bb"/><text x="63.0" y="202" direction="rtl" font-size="13" font-weight="400" fill="#59636e">91 ث</text>
+<text x="400" y="232" direction="rtl" font-size="14" font-weight="600" fill="#1f2328">ما تغيّر شي‏<tspan dx="-8" font-size="12" font-weight="400" fill="#59636e">Polly بلغة C#‎، فيه 3109 اختبار</tspan></text>
+<path d="M400 240h-1.2a1.2 1.2 0 0 0 -1.2 1.2v10.5a1.2 1.2 0 0 0 1.2 1.2h1.2z" fill="#d97706"/><text x="390.5" y="251" direction="rtl" font-size="13" font-weight="600" fill="#1f2328">0.1 ث</text>
+<path d="M400 255h-217.2a4.0 4.0 0 0 0 -4.0 4.0v5.0a4.0 4.0 0 0 0 4.0 4.0h217.2z" fill="#a9b0bb"/><text x="171.8" y="266" direction="rtl" font-size="13" font-weight="400" fill="#59636e">61 ث</text>
+<text x="400" y="296" direction="rtl" font-size="14" font-weight="600" fill="#1f2328">تعديل يوصل لمشروعين اختبارات من 5‏<tspan dx="-8" font-size="12" font-weight="400" fill="#59636e">Polly</tspan></text>
+<path d="M400 304h-21.4a4.0 4.0 0 0 0 -4.0 4.0v5.0a4.0 4.0 0 0 0 4.0 4.0h21.4z" fill="#d97706"/><text x="367.6" y="315" direction="rtl" font-size="13" font-weight="600" fill="#1f2328">7 ث</text>
+<path d="M400 319h-224.5a4.0 4.0 0 0 0 -4.0 4.0v5.0a4.0 4.0 0 0 0 4.0 4.0h224.5z" fill="#a9b0bb"/><text x="164.5" y="330" direction="rtl" font-size="13" font-weight="400" fill="#59636e">63 ث</text>
+<text x="400" y="360" direction="rtl" font-size="14" font-weight="600" fill="#1f2328">تعديل في الأساس اللي يستخدمه الكل‏<tspan dx="-8" font-size="12" font-weight="400" fill="#59636e">Polly</tspan></text>
+<path d="M400 368h-206.3a4.0 4.0 0 0 0 -4.0 4.0v5.0a4.0 4.0 0 0 0 4.0 4.0h206.3z" fill="#d97706"/><text x="182.7" y="379" direction="rtl" font-size="13" font-weight="600" fill="#1f2328">58 ث</text>
+<path d="M400 383h-311.5a4.0 4.0 0 0 0 -4.0 4.0v5.0a4.0 4.0 0 0 0 4.0 4.0h311.5z" fill="#a9b0bb"/><text x="77.5" y="394" direction="rtl" font-size="13" font-weight="400" fill="#59636e">87 ث</text>
+<text x="400.0" y="428" direction="rtl" font-size="12.5" font-weight="400" fill="#59636e">على Linux بمعالج فيه نواتين. الأقل أحسن</text>
+</svg>

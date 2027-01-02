@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="360" viewBox="0 0 880 360" role="img" font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Noto Sans,Helvetica,Arial,sans-serif">
+<title>Seconds until the agent knows whether its edit is good, with Pitstop and with a plain build and test run</title>
+<text x="0" y="22" font-size="19" font-weight="600" fill="#1f2328">Seconds until the agent knows whether its edit is good</text>
+<rect x="0" y="42" width="12" height="12" rx="3" fill="#d97706"/><text x="19" y="53" font-size="14" fill="#1f2328">Pitstop</text>
+<rect x="88" y="42" width="12" height="12" rx="3" fill="#a9b0bb"/><text x="107" y="53" font-size="14" fill="#1f2328">Plain build and tests</text>
+<text x="880" y="53" font-size="13" fill="#59636e" text-anchor="end">Linux, 2 CPU cores. Less is better</text>
+<path d="M317.5 80V350" stroke="#d1d9e0" stroke-width="1"/>
+<text x="302" y="98" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">Nothing changed</text><text x="302" y="115" font-size="12.5" fill="#59636e" text-anchor="end">Abseil, C++, 359 tests</text>
+<path d="M318 86h1.2a1.2 1.2 0 0 1 1.2 1.2v11.5a1.2 1.2 0 0 1 -1.2 1.2h-1.2z" fill="#d97706"/><text x="328.5" y="97.5" font-size="13" font-weight="600" fill="#1f2328">0.1 s</text>
+<path d="M318 102h435.6a4.0 4.0 0 0 1 4.0 4.0v6.0a4.0 4.0 0 0 1 -4.0 4.0h-435.6z" fill="#a9b0bb"/><text x="765.6" y="113.5" font-size="13" font-weight="400" fill="#59636e">80 s</text>
+<text x="302" y="152" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">An edit that 28 tests see</text><text x="302" y="169" font-size="12.5" fill="#59636e" text-anchor="end">Abseil</text>
+<path d="M318 140h144.4a4.0 4.0 0 0 1 4.0 4.0v6.0a4.0 4.0 0 0 1 -4.0 4.0h-144.4z" fill="#d97706"/><text x="474.4" y="151.5" font-size="13" font-weight="600" fill="#1f2328">27 s</text>
+<path d="M318 156h496.0a4.0 4.0 0 0 1 4.0 4.0v6.0a4.0 4.0 0 0 1 -4.0 4.0h-496.0z" fill="#a9b0bb"/><text x="826.0" y="167.5" font-size="13" font-weight="400" fill="#59636e">91 s</text>
+<text x="302" y="206" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">Nothing changed</text><text x="302" y="223" font-size="12.5" fill="#59636e" text-anchor="end">Polly, C#, 3,109 tests</text>
+<path d="M318 194h1.2a1.2 1.2 0 0 1 1.2 1.2v11.5a1.2 1.2 0 0 1 -1.2 1.2h-1.2z" fill="#d97706"/><text x="328.5" y="205.5" font-size="13" font-weight="600" fill="#1f2328">0.1 s</text>
+<path d="M318 210h331.2a4.0 4.0 0 0 1 4.0 4.0v6.0a4.0 4.0 0 0 1 -4.0 4.0h-331.2z" fill="#a9b0bb"/><text x="661.2" y="221.5" font-size="13" font-weight="400" fill="#59636e">61 s</text>
+<text x="302" y="260" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">An edit that 2 of 5 test projects see</text><text x="302" y="277" font-size="12.5" fill="#59636e" text-anchor="end">Polly</text>
+<path d="M318 248h34.5a4.0 4.0 0 0 1 4.0 4.0v6.0a4.0 4.0 0 0 1 -4.0 4.0h-34.5z" fill="#d97706"/><text x="364.5" y="259.5" font-size="13" font-weight="600" fill="#1f2328">7 s</text>
+<path d="M318 264h342.2a4.0 4.0 0 0 1 4.0 4.0v6.0a4.0 4.0 0 0 1 -4.0 4.0h-342.2z" fill="#a9b0bb"/><text x="672.2" y="275.5" font-size="13" font-weight="400" fill="#59636e">63 s</text>
+<text x="302" y="314" font-size="14" font-weight="600" fill="#1f2328" text-anchor="end">An edit in the core that all 5 use</text><text x="302" y="331" font-size="12.5" fill="#59636e" text-anchor="end">Polly</text>
+<path d="M318 302h314.7a4.0 4.0 0 0 1 4.0 4.0v6.0a4.0 4.0 0 0 1 -4.0 4.0h-314.7z" fill="#d97706"/><text x="644.7" y="313.5" font-size="13" font-weight="600" fill="#1f2328">58 s</text>
+<path d="M318 318h474.0a4.0 4.0 0 0 1 4.0 4.0v6.0a4.0 4.0 0 0 1 -4.0 4.0h-474.0z" fill="#a9b0bb"/><text x="804.0" y="329.5" font-size="13" font-weight="400" fill="#59636e">87 s</text>
+</svg>

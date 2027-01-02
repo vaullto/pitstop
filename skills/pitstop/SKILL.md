@@ -18,4 +18,4 @@ Before a version goes to customers, run `pitstop release` and fix every PROBLEM 
 
 Where the project cannot be built, such as a Windows program in a cloud workspace, `show`, `find` and `map` still work. Say plainly that the check has not run.
 
-If there is no `pitstop` command, build it from https://github.com/vaullto/pitstop with CMake. That takes less than a minute.
+If there is no `pitstop` command, install it by following https://github.com/vaullto/pitstop/blob/main/INSTALL.md. That takes about a minute.
